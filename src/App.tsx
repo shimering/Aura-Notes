@@ -9,6 +9,8 @@ import {
   deleteNote, 
   getActiveNoteId, 
   setActiveNoteId,
+  getPagePositions,
+  savePagePositions,
   setStorageNamespace,
   getStorageNamespace,
   applyNoteChanges,
@@ -83,7 +85,7 @@ export default function App() {
   }, [isPhone]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeNoteId, setActiveNoteIdState] = useState<string | null>(null);
-  const [pageSelection, setPageSelection] = useState<{ noteId: string; pageId: string }>();
+  const [pagePositions, setPagePositions] = useState(() => new Map<string, string>());
   const [editingBox, setEditingBox] = useState<HTMLElement | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   
@@ -297,7 +299,7 @@ export default function App() {
     if (querySyncKey) window.history.replaceState({}, '', window.location.pathname);
 
     const loadedNotes = await getAllNotes();
-    const lastActiveId = await getActiveNoteId();
+    const [lastActiveId, positions] = await Promise.all([getActiveNoteId(), getPagePositions()]);
     const nextId = lastActiveId && loadedNotes.some((note) => note.id === lastActiveId)
       ? lastActiveId
       : loadedNotes[0]?.id ?? null;
@@ -310,6 +312,7 @@ export default function App() {
     setSettings(prefs);
     setIsDockedSidebarOpen(prefs.isSidebarOpen);
     setNotes(loadedNotes);
+    setPagePositions(positions);
     setActiveNoteIdState(nextId);
     setAccount(user);
     setOfflineAccountId(cachedId ?? null);
@@ -450,7 +453,8 @@ export default function App() {
 
   const activeNote = notes.find((n) => n.id === activeNoteId) || null;
   const pages = activeNote ? notePages(activeNote) : [];
-  const pageIndex = Math.max(0, pages.findIndex((page) => pageSelection?.noteId === activeNoteId && page.id === pageSelection.pageId));
+  const lastPage = activeNoteId ? pagePositions.get(activeNoteId) : undefined;
+  const pageIndex = Math.max(0, pages.findIndex((page) => page.id === lastPage));
   const activePage = pages[pageIndex];
   const surfaceId = activeNote && activePage ? JSON.stringify([activeNote.id, activePage.id]) : '';
 
@@ -514,12 +518,15 @@ export default function App() {
   const openPage = (pageId: string) => {
     if (!activeNote) return;
     textEditorRef.current?.finishEditing();
-    setPageSelection({ noteId: activeNote.id, pageId });
+    const positions = new Map(pagePositions);
+    positions.set(activeNote.id, pageId);
+    setPagePositions(positions);
+    void savePagePositions(positions);
   };
 
   const addPage = () => {
     if (!activePage || !activeNote) return;
-    const page = { id: crypto.randomUUID(), content: '', inkStrokes: [],
+    const page = { id: crypto.randomUUID?.() ?? 'page-' + crypto.getRandomValues(new Uint32Array(4)).join('-'), content: '', inkStrokes: [],
       pageLayout: activePage.pageLayout, inkBackground: activePage.inkBackground,
       pageColor: activePage.pageColor };
     updateActiveNote((current) => ({ ...current, extraPages: [...notePages(current).slice(1), page] }));
@@ -594,7 +601,6 @@ export default function App() {
 
   // Select Note
   const handleSelectNote = async (id: string) => {
-    if (id !== activeNoteIdRef.current) setPageSelection(undefined);
     activeNoteIdRef.current = id;
     setActiveNoteIdState(id);
     if (isPhone) {

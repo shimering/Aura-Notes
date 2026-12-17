@@ -1270,7 +1270,7 @@ canvas.ink-canvas {
 }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls button { width: 44px; padding: 0; justify-content: center; }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls button[aria-label="More drawing tools"] {
-  background: transparent; color: var(--notes-ui-text); box-shadow: none; order: 1;
+  background: transparent; color: var(--notes-ui-text); box-shadow: none;
 }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls button svg:only-child { width: 20px; height: 20px; }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls > span { margin-inline: 0; }
@@ -1364,7 +1364,7 @@ main:has([data-writing-edge]) {
   border-radius: 14px; color: var(--notes-ui-text);
 }
 .workspace-ribbon[data-tablet] [data-edge] .tablet-ink-tool[aria-pressed=true] {
-  color: var(--notes-ui-accent); background: var(--notes-ui-active); box-shadow: none;
+  color: var(--notes-ui-accent); background: var(--notes-ui-active); box-shadow: inset 0 0 0 2px currentColor;
 }
 .workspace-ribbon[data-tablet] [data-edge] .pen-toolbar-controls > span { display: none; }
 .workspace-ribbon[data-tablet] [data-edge] .pen-toolbar-controls .dock-grip {
@@ -1382,6 +1382,11 @@ main:has([data-writing-edge]) {
   color: #292137; box-shadow: inset 0 0 0 1px #80808055;
 }
 .favorite-inks button[aria-pressed=true] span { outline: 2px solid var(--notes-ui-muted); outline-offset: 3px; }
+.favorite-inks button { position: relative; }
+.favorite-check {
+  position: absolute; bottom: 3px; right: 3px; border-radius: 50%;
+  background: var(--notes-ui-text); color: var(--tools);
+}
 [data-writing-edge="top"]:has([data-edge]) .note-desk-inner { padding-top: 82px; }
 [data-writing-edge="bottom"] [data-ink-ui="toolbar-shell"]:has([data-edge]) { top: auto; bottom: max(12px,env(safe-area-inset-bottom)); }
 [data-writing-edge="bottom"]:has([data-edge]) .note-desk-inner { padding-bottom: 104px; }
@@ -1448,9 +1453,29 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   [data-edge]:is([data-edge="top"],[data-edge="bottom"]) .compact-redo { display: flex; }
 }
 @media (max-height: 795px) {
+  [data-edge]:is([data-edge="left"],[data-edge="right"]) .stroke-history {
+    position: sticky; bottom: 0; background: var(--tools);
+  }
+  [data-edge]:is([data-edge="left"],[data-edge="right"]) .pen-toolbar-controls {
+    scroll-padding-bottom: 49px;
+  }
   [data-edge]:is([data-edge="left"],[data-edge="right"]) button[aria-label="Redo stroke"] { display: none; }
   [data-edge]:is([data-edge="left"],[data-edge="right"]) .compact-redo { display: flex; }
 }
 @media (min-width: 1001px) {
   .workspace-editor-header[data-tablet] .tablet-save { min-width: 132px; }
 }
+
+.editable-note-content > [data-note-positioned][contenteditable="true"] {
+  border-color: #8154dd; border-radius: 6px; caret-color: #9058f7;
+}
+.text-scale-knob {
+  position: absolute; z-index: 42; display: grid; place-items: center;
+  width: 44px; height: 44px; touch-action: none; cursor: nwse-resize;
+}
+.text-scale-knob svg {
+  background: #7042d9; border: 2px solid white; border-radius: 50%;
+  color: white; width: 28px; height: 28px; padding: 4px;
+  box-shadow: 0 2px 6px #37205540;
+}
+.text-scale-knob:active svg { background: #5128ae; scale: 1.12; }

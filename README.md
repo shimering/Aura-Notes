@@ -8,6 +8,8 @@ An elegant, minimalist note-taking Progressive Web App (PWA) designed for **Sams
 
 ---
 
+[Tablet walkthrough and upcoming phases](docs/tablet-walkthrough.md) · iPad and Android · Pencil, keyboard and toolbar testing
+
 ## 🌟 Key Features
 
 ### 🖋️ 1. First-Class Stylus & Pen Support (S Pen & Apple Pencil)

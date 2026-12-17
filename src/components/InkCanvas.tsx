@@ -22,9 +22,12 @@ import {
   reorderSelection,
   selectStrokeIds,
   transformTextBlockPoint,
+  transformBounds,
+  transformPoint,
   unionBounds
 } from '../utils/inkSelection';
 import { SelectionOverlay, TextWidthHandle, ResizeCorner } from './SelectionOverlay';
+import { MoveDiagonal2 } from 'lucide-react';
 import { isSpenHardwareKeyEvent } from '../utils/spenDetection';
 import { createSpenGesture } from '../utils/spenGesture';
 import { PenToolbar } from './PenToolbar';
@@ -188,6 +191,7 @@ type SpenLogSample = Omit<SpenLogEntry, 't' | 'kind' | 'tool'>;
 const OBJECT_HOLD_MS = 480;
 /** Hold a touch this long to select a text box, picture, table, ink or arrow. */
 const OBJECT_SELECT_HOLD_MS = 1000;
+const TEXT_EDIT_HOLD_MS = 1000;
 const SNAP_DISTANCE = 10;
 
 type ObjectHit = {
@@ -351,6 +355,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const selectionStartClient = useRef<Point | null>(null);
   const selectionDragged = useRef(false);
   const [selectedBoxes, setSelectedBoxes] = useState<HTMLElement[]>([]);
+  const [selectedTextBox, setSelectedTextBox] = useState<HTMLElement | null>(null);
   const selectedBoxesRef = useRef<HTMLElement[]>([]);
   const [tableCell, setTableCell] = useState<HTMLTableCellElement | null>(null);
   const [editActions, setEditActions] = useState(false);
@@ -410,8 +415,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const getEditor = useCallback(() =>
     textLayerRef.current?.querySelector<HTMLElement>('[data-note-editor]') ?? null, []);
 
-  const editingTextBox = editingBox?.matches('[contenteditable="true"]') && getEditor()?.contains(editingBox) &&
-    !editingBox.matches(tableBoxSelector) ? editingBox : null;
+  const controlledTextBox = editingBox?.matches('[contenteditable="true"]') && getEditor()?.contains(editingBox) &&
+    !editingBox.matches(tableBoxSelector) ? editingBox :
+      !editingBox && selectedTextBox && getEditor()?.contains(selectedTextBox) ? selectedTextBox : null;
 
   const getTextBoxes = useCallback(() => Array.from(
     getEditor()?.querySelectorAll<HTMLElement>(`:scope > ${boxSelector}`) ?? [],
@@ -480,6 +486,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const setSelection = useCallback((
     ids: string[], boxes: HTMLElement[] = [], pictures: HTMLImageElement[] = [],
   ) => {
+    setSelectedTextBox(null);
     setHover(null);
     selectedPicturesRef.current = pictures;
     setSelectedPictures(pictures);
@@ -596,7 +603,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   useEffect(() => {
     const editor = getEditor();
-    if (!editor || (!selectedBoxes.length && !selectedPictures.length && !editingTextBox && !tableCell && !arrows.length)) return;
+    if (!editor || (!selectedBoxes.length && !selectedPictures.length && !controlledTextBox && !tableCell && !arrows.length)) return;
     const remeasure = () => {
       const boxes = selectedBoxesRef.current.filter((box) => editor.contains(box));
       const pictures = selectedPicturesRef.current.filter((image) => editor.contains(image));
@@ -610,7 +617,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const editingTable = tableCell?.closest(tableBoxSelector);
     const objects = new Set([...selectedBoxes, ...selectedPictures]);
     if (editingTable instanceof HTMLElement) objects.add(editingTable);
-    if (editingTextBox) objects.add(editingTextBox);
+    if (controlledTextBox) objects.add(controlledTextBox);
     const observeObjects = () => {
       observer?.disconnect();
       if (arrows.length) {
@@ -630,7 +637,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       mutations.disconnect();
       editor.removeEventListener('load', remeasure, true);
     };
-  }, [arrows.length, editingTextBox, getEditor, selectedBoxes, selectedPictures, setSelection, tableCell]);
+  }, [arrows.length, controlledTextBox, getEditor, selectedBoxes, selectedPictures, setSelection, tableCell]);
 
   const previousDefaultTool = useRef(defaultTool);
   useEffect(() => {
@@ -1300,7 +1307,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     let gesture: Gesture | null = null;
     let single: {
       id: number; start: Point; last: Point; scrolling: boolean;
-      time: number; velocity: Point;
+      time: number; velocity: Point; editing: boolean;
     } | null = null;
     let coastFrame = 0;
     const stopCoast = () => {
@@ -1379,6 +1386,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         const [touch] = touches;
         const point = { x: touch.clientX, y: touch.clientY };
         single = { id: touch.identifier, start: point, last: point, scrolling: false,
+          editing: event.target instanceof Element && !!event.target.closest('[contenteditable="true"]'),
           time: performance.now(), velocity: { x: 0, y: 0 } };
       }
     };
@@ -1398,6 +1406,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
           return;
         }
         if (!single || isStylusActiveRef.current || spenTipDownRef.current) return;
+        // Let the system move a caret or selection after a deliberate press.
+        if (single.editing && !single.scrolling && performance.now() - single.time > 260) return;
         const touch = touches.find(({ identifier }) => identifier === single?.id);
         if (!touch) return;
         const point = { x: touch.clientX, y: touch.clientY };
@@ -1807,10 +1817,12 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     ].filter((box): box is Bounds => !!box);
     let neighbors: Bounds[] | undefined;
     const pointerId = e.pointerId;
-    // Keep width drags on the handle as the box reflows under the pointer.
-    const widthGrip = resizeBox ? e.currentTarget : null;
-    if (widthGrip) {
-      try { widthGrip.setPointerCapture(pointerId); } catch { /* Window listeners still track the drag. */ }
+    // Keep the pointer captured as the controls follow the box.
+    const textControl = !!e.currentTarget.closest('[data-ink-ui="text-tools"]');
+    const movingText = kind === 'move' && textControl;
+    const dragGrip = resizeBox || textControl ? e.currentTarget : null;
+    if (dragGrip) {
+      try { dragGrip.setPointerCapture(pointerId); } catch { /* Window listeners still track the drag. */ }
     }
     const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     const anchor = {
@@ -1819,8 +1831,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     };
     const scaleAxis = { x: start.x - anchor.x, y: start.y - anchor.y };
     const axisLengthSquared = scaleAxis.x ** 2 + scaleAxis.y ** 2;
-    const minScale = Math.max(0.05, ...boxes.map(({ placement }) => 0.05 / placement.scale));
-    const maxScale = Math.min(20, ...boxes.map(({ placement }) => 20 / placement.scale));
+    const minScale = Math.min(1, Math.max(0.05, ...boxes.map(({ placement }) => (textControl ? 0.3 : 0.05) / placement.scale)));
+    const paperLimit = textControl && !isCanvas && containerRef.current?.clientWidth
+      ? (containerRef.current.clientWidth - bounds.x) / bounds.width : 20;
+    const maxScale = Math.max(1, Math.min(paperLimit, ...boxes.map(({ placement }) => (textControl ? 4 : 20) / placement.scale)));
     let moved = false;
     let holdTimer: number | undefined;
 
@@ -1828,6 +1842,13 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       if (kind === 'move') {
         const delta = snapObjectMove(bounds, { x: point.x - start.x, y: point.y - start.y },
           neighbors ??= getNeighbors(), SNAP_DISTANCE / zoomRef.current);
+        if (movingText) {
+          const paper = containerRef.current;
+          if (paper?.clientWidth && !isCanvas) {
+            delta.x = Math.max(-bounds.x, Math.min(delta.x, paper.clientWidth - bounds.x - bounds.width));
+          } else delta.x = Math.max(-bounds.x, delta.x);
+          delta.y = Math.max(-bounds.y, delta.y);
+        }
         return { ...IDENTITY_INK_TRANSFORM, translateX: delta.x, translateY: delta.y };
       }
       if (kind === 'rotate') {
@@ -1844,7 +1865,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       if (event.pointerId !== pointerId || isPinchingRef.current) return;
       const dx = event.clientX - startClient.x;
       const dy = event.clientY - startClient.y;
-      if (!moved && Math.hypot(dx, dy) < 5) return;
+      if (!moved && Math.hypot(dx, dy) < (click?.hold ? SELECTION_TAP_SLOP : 5)) return;
       event.preventDefault();
       const point = { x: start.x + dx / startZoom, y: start.y + dy / startZoom };
       moved = true;
@@ -1853,7 +1874,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         const { box, pagePlacement, width } = resizeBox;
         const local = pointInTextLayer(point, pagePlacement);
         const localStart = pointInTextLayer(start, pagePlacement);
-        const limit = isCanvas ? 8192 : (editor?.clientWidth ?? 8192) - box.offsetLeft;
+        const limit = isCanvas ? 8192 : Math.floor(((editor?.clientWidth ?? 8192) - box.offsetLeft) / (Number(box.style.scale) || 1));
         const nextWidth = Math.max(48, Math.min(8192, Math.max(width, limit), Math.round(width + local.x - localStart.x)));
         box.style.width = `${nextWidth}px`;
         setObjectSizeVersion((version) => version + 1);
@@ -1881,8 +1902,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       transformingObjects.current.clear();
       transformingHover.current = false;
 
+      if (dragGrip?.hasPointerCapture?.(pointerId)) dragGrip.releasePointerCapture(pointerId);
       if (resizeBox) {
-        if (widthGrip?.hasPointerCapture?.(pointerId)) widthGrip.releasePointerCapture(pointerId);
         const { box, previousWidth } = resizeBox;
         if (commit && moved && editor?.contains(box)) textEditor?.current?.savePageObjects();
         else box.style.width = previousWidth;
@@ -1932,7 +1953,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if (click?.hold) holdTimer = window.setTimeout(() => {
       finish(false);
       click.hold?.();
-    }, OBJECT_HOLD_MS);
+    }, TEXT_EDIT_HOLD_MS);
   }, [commitStrokes, getEditor, getPagePoint, getPictures, getTextBoxes, isCanvas, redraw, textEditor]);
 
   const enableText = () => {
@@ -2016,6 +2037,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   };
 
   const focusText = () => {
+    if (selectedTextBox && getEditor()?.contains(selectedTextBox)) {
+      editSelectedText(selectedTextBox, null);
+      return;
+    }
     if (insertionPoint) {
       insertTextBox();
       return;
@@ -2200,7 +2225,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const handleHover = (e: React.PointerEvent) => {
     if (transformDragRef.current || e.buttons || pasteMenu || arrowModeRef.current) return;
     const target = e.target as Element;
-    if (target.closest('[data-ink-ui="selection"], [data-ink-ui="text-width"], .table-resize-handle')) return;
+    if (target.closest('[data-ink-ui="selection"], [data-ink-ui="text-width"], [data-ink-ui="text-tools"], .table-resize-handle')) return;
     if (target.closest('[contenteditable="true"]')) {
       setHover(null);
       return;
@@ -2371,6 +2396,27 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if (textEditor && !pickObjects(point, client, 4 / zoomRef.current).length) openPasteMenu(point, client);
   };
 
+  const placeCaret = (box: HTMLElement, { x, y }: Point) => {
+    const pos = document.caretPositionFromPoint?.(x, y);
+    const range = pos ? null : document.caretRangeFromPoint?.(x, y);
+    const node = pos?.offsetNode ?? range?.startContainer;
+    if (node && box.contains(node)) window.getSelection()?.collapse(node, pos?.offset ?? range?.startOffset ?? 0);
+  };
+
+  const editAtTap = (box: HTMLElement, client: Point, pointer: number) => {
+    if (!getEditor()?.contains(box) || isPinchingRef.current) return;
+    const before = box.getBoundingClientRect();
+    flushSync(() => { setSelectedTextBox(null); });
+    editSelectedText(box, null);
+    // Switching ribbons can shift the paper. Preserve the tap relative to the box.
+    const after = box.getBoundingClientRect();
+    placeCaret(box, { x: client.x + after.left - before.left, y: client.y + after.top - before.top });
+    // Safari may defer the keyboard until a trusted touch release.
+    touchTap.current = { pointer, client, run: () => {
+      if (box.isConnected && box.matches('[contenteditable="true"]')) box.focus({ preventScroll: true });
+    } };
+  };
+
   const handleTouchDown = (e: React.PointerEvent, point: Point, client: Point, target: Element) => {
     const editor = getEditor();
     const editing = editor?.querySelector('[contenteditable="true"]');
@@ -2379,13 +2425,41 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const cell = target.closest<HTMLTableCellElement>('td, th');
     const hits = editingBox ? [] : pickObjects(point, client, 10 / zoomRef.current);
     const hit = hits.find(isSelectedObject) ?? hits[0];
+    // Text remains reachable through highlights. Select mode targets the ink itself.
+    const tappedBox = hits.find(item => item.picture || item.box)?.box;
+    const textHit = tappedBox && !tappedBox.matches(tableBoxSelector) &&
+      selectedToolRef.current !== 'select' && !selectedBoxesRef.current.includes(tappedBox) ? tappedBox : null;
+    if (textHit) {
+      clearTouchTap();
+      e.preventDefault();
+      touchTap.current = {
+        pointer: e.pointerId, client,
+        hold: window.setTimeout(() => {
+          if (touchTap.current?.pointer !== e.pointerId) return;
+          clearTouchTap();
+          editAtTap(textHit, client, e.pointerId);
+        }, TEXT_EDIT_HOLD_MS),
+        run: () => {
+          if (!getEditor()?.contains(textHit)) return;
+          if (editing) {
+            textEditor?.current?.finishEditing();
+            textEditor?.current?.savePageObjects();
+          }
+          setInsertionPoint(null);
+          setSelectedArrowId(null);
+          setSelection([]);
+          setSelectedTextBox(textHit);
+        },
+      };
+      return;
+    }
+    setSelectedTextBox(null);
     if (hit && !editing) {
       if (isSelectedObject(hit)) {
         beginObjectMove(e, hit);
         return;
       }
-      // Holding a finger on an object selects it after a second. A plain tap
-      // leaves it alone, so reading and writing never grab an object.
+      // Other objects still use a hold to select.
       clearTouchTap();
       e.preventDefault();
       touchTap.current = {
@@ -2394,6 +2468,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         run: () => {},
         hold: window.setTimeout(() => {
           if (touchTap.current?.pointer !== e.pointerId) return;
+          clearTouchTap();
           setInsertionPoint(null);
           selectObject(hit);
         }, OBJECT_SELECT_HOLD_MS),
@@ -2402,11 +2477,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
 
     clearTouchTap();
+    const pressedAt = performance.now();
     const tap: TouchTap = {
       pointer: e.pointerId, client, run: () => {
         // A tap inside the box being edited leaves the caret where it lands.
         if (editingBox) {
           if (cell && !cell.isContentEditable) textEditor?.current?.editBox(editingBox, cell);
+          if (!cell && performance.now() - pressedAt < 350 && editingBox.matches('[contenteditable="true"]')) {
+            editingBox.focus({ preventScroll: true });
+            placeCaret(editingBox, client);
+          }
           return;
         }
         if (editing) {
@@ -2448,6 +2528,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
       return;
     }
+    setSelectedTextBox(null);
 
     if (pen && selectedToolRef.current === 'text') {
       textEditor?.current?.finishEditing();
@@ -2762,9 +2843,12 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const edge = transformTextBlockPoint({ x: box.offsetWidth, y: box.offsetHeight / 2 }, placement);
     return { x: edge.x - origin.x, y: edge.y - origin.y };
   };
-  const widthHandle = selectionBounds && soleTextBox !== editingTextBox
+  const widthHandle = selectionBounds && soleTextBox !== controlledTextBox
     ? textWidthHandle(soleTextBox, selectionBounds) : null;
-  const editingWidthHandle = textWidthHandle(editingTextBox);
+  const editingWidthHandle = textWidthHandle(controlledTextBox);
+  const editingBounds = controlledTextBox && layer ? measureBox(controlledTextBox, layer, textBlockLayout) : null;
+  const boxFrame = editingBounds && liveTransform ? transformBounds(editingBounds, liveTransform) : editingBounds;
+  const wrapGrip = editingWidthHandle && liveTransform ? transformPoint(editingWidthHandle, liveTransform) : editingWidthHandle;
   const hoverElement = hoveredObject?.box ?? hoveredObject?.picture;
   const hoverBounds = hoverElement && layer?.contains(hoverElement)
     ? measureBox(hoverElement, layer, textBlockLayout) : hoverElement ? null : hoveredObject?.bounds ?? null;
@@ -3120,6 +3204,15 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
           ref={scrollRef}
           className="note-desk absolute inset-0 overflow-auto"
           data-ink-ui="page-viewport"
+          onPointerDownCapture={event => {
+            const target = event.target as Element;
+            if (isInkUiTarget(target) || !event.isPrimary) return;
+            if (editingBox && !editingBox.matches(tableBoxSelector) && !editingBox.contains(target)) {
+              textEditor?.current?.finishEditing();
+              textEditor?.current?.savePageObjects();
+            }
+            if (!containerRef.current?.contains(target)) setSelectedTextBox(null);
+          }}
           onScroll={() => {
             if (!transformDragRef.current) setHover(null);
           }}
@@ -3235,7 +3328,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                     </svg>
                   )}
 
-                  {hoveredObject && hoverBounds && (
+                  {hoveredObject && hoverBounds && (!controlledTextBox || hoveredObject.box !== controlledTextBox) && (
                     <SelectionOverlay
                       bounds={hoverBounds}
                       transform={transformingHover.current ? liveTransform : null}
@@ -3243,7 +3336,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                       count={0}
                       onStartResize={hoverElement?.matches(tableBoxSelector) ? undefined
                         : (corner, event) => beginTransform('resize', corner, event, undefined, { ...hoveredObject, bounds: hoverBounds })}
-                      widthHandle={hoveredObject.box === editingTextBox ? null : textWidthHandle(hoveredObject.box ?? null, hoverBounds)}
+                      widthHandle={hoveredObject.box === controlledTextBox ? null : textWidthHandle(hoveredObject.box ?? null, hoverBounds)}
                       onStartWidth={(event) => beginTransform('width', null, event, undefined, { ...hoveredObject, bounds: hoverBounds })}
                       onStartRotate={(event) => beginTransform('rotate', null, event, undefined, { ...hoveredObject, bounds: hoverBounds })}
                     />
@@ -3273,15 +3366,32 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                       onDelete={deleteSelection}
                     />
                   )}
-                  {editingTextBox && editingWidthHandle && layer && (
-                    <TextWidthHandle
-                      point={editingWidthHandle}
-                      onPointerDown={(event) => beginTransform('width', null, event, undefined, {
-                        key: editingTextBox, ids: [], box: editingTextBox,
-                        bounds: measureBox(editingTextBox, layer, textBlockLayout),
-                      })}
-                    />
-                  )}
+                  {controlledTextBox && wrapGrip && editingBounds && boxFrame && <>
+                    {!editingBox && <div aria-hidden="true" data-ink-ui="text-tools"
+                      className="absolute z-40 cursor-grab active:cursor-grabbing touch-none rounded-md border border-violet-500"
+                      onPointerDown={event => {
+                        if (!event.isPrimary || isPinchingRef.current) return;
+                        clearTouchTap();
+                        const client = { x: event.clientX, y: event.clientY };
+                        beginTransform('move', null, event, {
+                          tap: () => {},
+                          hold: () => editAtTap(controlledTextBox, client, event.pointerId),
+                        }, { key: controlledTextBox, ids: [], box: controlledTextBox, bounds: editingBounds });
+                      }}
+                      style={{ left: boxFrame.x, top: boxFrame.y, width: boxFrame.width, height: boxFrame.height }} />}
+                    <TextWidthHandle zoom={zoom}
+                      point={{ x: wrapGrip.x, y: wrapGrip.y - Math.max(0, 32 / zoom - boxFrame.height / 2) }}
+                      onPointerDown={event => beginTransform('width', null, event, undefined, {
+                        key: controlledTextBox, ids: [], box: controlledTextBox, bounds: editingBounds,
+                      })} />
+                    <button type="button" className="text-scale-knob" data-ink-ui="text-tools"
+                      aria-label="Scale text box" title="Drag to scale the text box"
+                      style={{ left: boxFrame.x + boxFrame.width, top: boxFrame.y + boxFrame.height + 10 / zoom,
+                        transform: 'translate(-50%, -50%) scale(' + 1 / zoom + ')' }}
+                      onPointerDown={event => beginTransform('resize', 'se', event, undefined, {
+                        key: controlledTextBox, ids: [], box: controlledTextBox, bounds: editingBounds,
+                      })}><MoveDiagonal2 /></button>
+                  </>}
                   {selectedTable && tableBox && tablePlacement && !liveTransform && (
                     <TableResizeHandles table={selectedTable} box={tableBox} placement={tablePlacement}
                       onStart={beginTableResize}

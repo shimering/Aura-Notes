@@ -348,6 +348,23 @@ async function removeNoteRecord(id: string): Promise<void> {
   }
 }
 
+// Keep reading positions in the active local namespace, outside synced note data.
+const PAGE_POSITIONS_KEY = 'aura_page_positions';
+
+export async function getPagePositions(): Promise<Map<string, string>> {
+  try {
+    const positions = await readMeta<Map<string, string>>(PAGE_POSITIONS_KEY);
+    if (positions instanceof Map) return positions;
+  } catch { /* Reading positions are optional. */ }
+  return new Map();
+}
+
+export async function savePagePositions(positions: Map<string, string>): Promise<void> {
+  try {
+    await writeMeta(PAGE_POSITIONS_KEY, positions);
+  } catch { /* Navigation still works in memory when storage is unavailable. */ }
+}
+
 export async function getActiveNoteId(): Promise<string | undefined> {
   try {
     return await readMeta<string>(ACTIVE_NOTE_ID_KEY);

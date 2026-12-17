@@ -332,7 +332,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     const fitContent = () => {
       const bottom = Array.from(editor.children).reduce((max, child) => {
         const object = child as HTMLElement;
-        return Math.max(max, object.offsetTop + object.offsetHeight);
+        return Math.max(max, object.offsetTop + object.offsetHeight * (Number(object.style.scale) || 1));
       }, 0);
       editor.style.minHeight = bottom > 400 ? `${bottom}px` : '';
     };
@@ -351,8 +351,11 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
       }
       fitContent();
     };
-    const mutations = new MutationObserver(update);
-    mutations.observe(editor, { childList: true });
+    const mutations = new MutationObserver(records => {
+      if (records.some(record => record.target === editor && record.type === 'childList')) update();
+      else if (records.some(record => (record.target as Element).parentElement === editor)) fitContent();
+    });
+    mutations.observe(editor, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     editor.addEventListener('load', fitContent, true);
     update();
     return () => {
@@ -366,13 +369,18 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     const box = activeBox.current;
     if (!box) return;
     const host = activeHost.current;
+    // Drawing can clear the browser selection. Resume at a caret, never
+    // restore a selection that could overwrite text on the next keystroke.
+    const caret = host && host === box ? getEditorRange(host) : null;
+    caret?.collapse(false);
     activeBox.current = activeHost.current = null;
     onEditingChange?.(null);
     host?.blur();
     host?.removeAttribute('contenteditable');
-    if (linkifyText(box)) handleInput();
+    const linked = linkifyText(box);
+    if (linked) handleInput();
     if (!keepEmpty && !boxHasContent(box)) box.remove();
-    savedRange.current = null;
+    savedRange.current = box.isConnected && !linked ? caret : null;
   };
 
   useLayoutEffect(() => {

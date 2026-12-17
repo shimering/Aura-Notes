@@ -293,6 +293,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
     >
       <div className="pen-toolbar-controls flex flex-wrap items-center justify-center gap-1 p-1.5">
         {tablet && tools && onSwap && <DockHandle tools={tools} expanded={openMenu === 'dock'}
+          triggerRef={node => { triggerRefs.current.dock = node; }}
           onOpen={() => toggleMenu('dock')} onSwap={() => { setOpenMenu(null); onSwap(); }} />}
         {tablet && <>
           {([
@@ -449,7 +450,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
         <span className={DIVIDER} aria-hidden="true" />
 
         {/* Undo, redo, clear */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="stroke-history flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={onUndo}

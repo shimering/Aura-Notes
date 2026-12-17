@@ -37,7 +37,8 @@ export function useTabletTools() {
 }
 export type TabletTools = ReturnType<typeof useTabletTools>;
 
-export function DockHandle({ tools, onOpen, onSwap, expanded }: {
+export function DockHandle({ tools, onOpen, onSwap, expanded, triggerRef }: {
+  triggerRef: (button: HTMLButtonElement | null) => void;
   tools: TabletTools; onOpen: () => void; onSwap: () => void; expanded: boolean;
 }) {
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -50,7 +51,7 @@ export function DockHandle({ tools, onOpen, onSwap, expanded }: {
     return edges[d.indexOf(Math.min(...d))];
   }
   return <>
-    <button type="button" className="dock-grip" aria-label="Position toolbar" aria-expanded={expanded}
+    <button ref={triggerRef} type="button" className="dock-grip" aria-label="Position toolbar" aria-expanded={expanded}
       title="Drag to an edge, tap for options or double-tap to switch tools"
       onPointerDown={e => {
         if (!e.isPrimary) return;
@@ -88,11 +89,12 @@ export function FavoriteSwatches({ tools, color, width, active, choose }: {
   const current = exact >= 0 ? exact : tools.favorites.findIndex(f => !f.tool && f.color === color);
   return <div className="favorite-inks" role="group" aria-label="Favorite inks">
     {tools.favorites.map((f, i) => {
-      const selected = active !== 'eraser' && active !== 'select' && current === i;
+      const selected = active !== 'eraser' && active !== 'select' && active !== 'text' && current === i;
       const name = 'Favorite ' + (i + 1) + ', ' + (f.tool ? f.tool + ' ' + f.width + ' px, ' : '') + f.color;
       return <button key={i} type="button" aria-pressed={selected} title={name} aria-label={name}
         onClick={() => choose(f)}>
         <span style={{ backgroundColor: f.color }}>{f.tool && <Star size={12} fill="white" />}</span>
+        {selected && <Check className="favorite-check" aria-hidden="true" size={14} strokeWidth={3} />}
       </button>;
     })}
   </div>;

@@ -6,6 +6,8 @@ import {
   getNoteById,
   compactNote,
   setStorageNamespace,
+  getPagePositions,
+  savePagePositions,
   __resetStorageForTests,
   __seedLegacyNotesForTests
 } from './storage';
@@ -28,6 +30,17 @@ describe('Storage Service', () => {
 
   beforeEach(async () => {
     await __resetStorageForTests();
+  });
+
+  it('keeps remembered pages local to each notebook owner', async () => {
+    await savePagePositions(new Map([['note', 'page-2']]));
+    setStorageNamespace('reader');
+    expect((await getPagePositions()).size).toBe(0);
+    await savePagePositions(new Map([['note', 'page-3']]));
+    setStorageNamespace(null);
+    expect((await getPagePositions()).get('note')).toBe('page-2');
+    setStorageNamespace('reader');
+    expect((await getPagePositions()).get('note')).toBe('page-3');
   });
 
   it('saves and retrieves a note', async () => {

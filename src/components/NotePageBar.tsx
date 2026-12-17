@@ -40,7 +40,10 @@ export function PhonePagePicker({ pages, pageIndex, onSelect, onAdd, onDelete }:
   return (
     <>
       <button type="button" className="phone-editor-action phone-pages-trigger" aria-haspopup="dialog"
-        aria-label={`Pages, ${pageIndex + 1} of ${pages.length}`} onClick={() => dialog.current?.showModal()}>
+        aria-label={`Pages, ${pageIndex + 1} of ${pages.length}`} onClick={() => {
+          dialog.current?.showModal();
+          dialog.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+        }}>
         <span>Pages</span> <span className="phone-page-number">{pageIndex + 1}/{pages.length}</span>
       </button>
       <dialog ref={dialog} className="phone-pages" aria-labelledby={titleId}

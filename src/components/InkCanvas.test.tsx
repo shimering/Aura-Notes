@@ -200,21 +200,28 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(2);
 
   Object.defineProperties(edited, { offsetWidth: { value: 96 }, offsetHeight: { value: 35 } });
-  // A plain touch leaves the box alone; a one-second press selects it.
+  // A tap opens controls without starting text input. A hold edits before release.
   pointer('pointerdown', 45, 15);
   pointer('pointerup', 45, 15);
+  expect(container.querySelector('.text-box-tools')).toBeNull();
+  expect(container.querySelector('.text-scale-knob')).not.toBeNull();
+  expect(edited.hasAttribute('contenteditable')).toBe(false);
+  pointer('pointerdown');
+  pointer('pointerup');
+  expect(edited.hasAttribute('contenteditable')).toBe(false);
   expect(container.querySelector('[data-ink-ui="selection"]')).toBeNull();
   vi.useFakeTimers();
   try {
     pointer('pointerdown', 45, 15);
     act(() => vi.advanceTimersByTime(999));
-    expect(container.querySelector('[data-ink-ui="selection"]')).toBeNull();
+    expect(edited.hasAttribute('contenteditable')).toBe(false);
     act(() => vi.advanceTimersByTime(1));
+    expect(document.activeElement).toBe(edited);
     pointer('pointerup', 45, 15);
   } finally {
     vi.useRealTimers();
   }
-  expect(container.querySelector('[data-ink-ui="selection"]')?.textContent).toContain('Edit text');
+  expect(document.activeElement).toBe(edited);
   // A tap on blank paper clears the selection and marks the insertion point.
   pointer('pointerdown');
   pointer('pointerup');
@@ -247,7 +254,7 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   expect(container.querySelector('[data-ink-ui="selection"]')).toBeNull();
   act(() => inserted.remove());
 
-  // The removed box is gone; a one-second press still selects the other one.
+  // A hold still opens the remaining box after the other was removed.
   vi.useFakeTimers();
   try {
     pointer('pointerdown', 45, 55);
@@ -257,7 +264,7 @@ it('opens Insert and places a new box only when requested at the marked canvas c
     vi.useRealTimers();
   }
   expect(inserted.isConnected).toBe(false);
-  expect(container.querySelector('[data-ink-ui="selection"]')?.textContent).toContain('Edit text');
+  expect(document.activeElement).toBe(edited);
 
   act(() => editorRef.current?.editBox(edited));
   const viewport = container.querySelector<HTMLElement>('.note-desk')!;
@@ -446,6 +453,25 @@ it('switches from Text to Draw on the first pen contact and records that stroke'
   pointer(canvas, 'pointermove', 60, 60, 'pen', 1);
   pointer(canvas, 'pointerup', 60, 60, 'pen');
   expect(onChangeStrokes).toHaveBeenCalledWith([expect.objectContaining({ tool: 'pen' })]);
+});
+
+it.each([1, 2])('resumes typing at offset %i after drawing clears the selection', end => {
+  const editor = createRef<TextEditorRef>();
+  const note = { id: 'scratch', title: 'Scratch', content: '', inkStrokes: [],
+    tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  act(() => root.render(<TextEditor ref={editor} note={note} onChangeContent={() => {}} embedded />));
+  act(() => editor.current!.focusEditor());
+  const box = container.querySelector('[contenteditable="true"]')!;
+  box.textContent = 'abc';
+  const text = box.firstChild!;
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(text, 1, text, end);
+  act(() => editor.current!.finishEditing());
+  selection.removeAllRanges();
+  act(() => editor.current!.focusEditor());
+  expect(selection.anchorNode).toBe(text);
+  expect(selection.anchorOffset).toBe(end);
+  expect(selection.isCollapsed).toBe(true);
 });
 
 it.each(['clipboard API', 'iPad system Paste', 'blocked clipboard fallback'])('places a pasted image at the chosen point via %s', async (method) => {

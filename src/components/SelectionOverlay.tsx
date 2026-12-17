@@ -38,7 +38,8 @@ const CORNERS: { corner: ResizeCorner; className: string; cursor: string }[] = [
   { corner: 'se', className: '-bottom-3 -right-3', cursor: 'cursor-nwse-resize' }
 ];
 
-export function TextWidthHandle({ point, onPointerDown }: {
+export function TextWidthHandle({ point, onPointerDown, zoom = 1 }: {
+  zoom?: number;
   point: Point;
   onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }) {
@@ -50,10 +51,10 @@ export function TextWidthHandle({ point, onPointerDown }: {
       aria-label="Resize text box width"
       data-ink-ui="text-width"
       tabIndex={-1}
-      style={{ left: point.x, top: point.y }}
-      className="absolute z-[41] flex h-11 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center pointer-events-auto cursor-ew-resize touch-none select-none"
+      style={{ left: point.x, top: point.y, transform: 'translate(-50%, -50%) scale(' + 1 / zoom + ')' }}
+      className="absolute z-[41] flex h-11 w-11 items-center justify-center pointer-events-auto cursor-ew-resize touch-none select-none"
     >
-      <span className="pointer-events-none h-5 w-2 rounded-full bg-violet-600 ring-2 ring-white" />
+      <span className="pointer-events-none h-7 w-2.5 rounded-full bg-violet-600 ring-2 ring-white shadow-md" />
     </button>
   );
 }
