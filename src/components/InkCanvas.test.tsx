@@ -3,6 +3,7 @@ import { act, createRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { InkCanvas } from './InkCanvas';
+import { readTabletTools } from './TabletTools';
 import type { NoteArrow, Stroke } from '../types/note';
 import { TextEditor, type TextEditorRef } from './TextEditor';
 
@@ -42,6 +43,42 @@ afterEach(() => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('stores a complete favorite and restores it with the same tablet layout after remount', () => {
+  const mount = (key: string) => act(() => root.render(<InkCanvas key={key} noteId="tablet"
+    isTablet defaultTool="pen" defaultColor="#2563eb" defaultWidth={5} strokes={[]}
+    onChangeStrokes={onChangeStrokes} onScribbleToText={() => {}} />));
+  const click = (selector: string) => act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    mount('first');
+    click('.dock-grip');
+    click('.dock-settings div button:nth-child(2)');
+    click('.dock-settings > button');
+    click('[aria-label="Highlighter"]');
+    click('button[aria-label="Ink color"]');
+    click('[aria-label="Save favorite 1"]');
+    mount('second');
+    expect(readTabletTools()).toMatchObject({ edge: 'bottom', glass: true });
+    expect(readTabletTools().favorites[0]).toEqual({ tool: 'highlighter', color: '#2563eb', width: 5 });
+    click('.favorite-inks button');
+    expect(container.querySelector('[aria-label="Highlighter"]')?.getAttribute('aria-pressed')).toBe('true');
+    click('[aria-label="Eraser"]');
+    click('.favorite-inks button:nth-child(3)');
+    expect(container.querySelector('[aria-label="Ink color"]')?.getAttribute('title')).toContain('#dc2626');
+  } finally {
+    localStorage.removeItem('aura.tablet.tools.v1');
+  }
+});
+
+it('ignores malformed device preferences', () => {
+  localStorage.setItem('aura.tablet.tools.v1', '{"edge":"left","glass":true,"favorites":[null,null,null,null]}');
+  try {
+    expect(readTabletTools().edge).toBe('top');
+    expect(readTabletTools().favorites).toHaveLength(4);
+  } finally {
+    localStorage.removeItem('aura.tablet.tools.v1');
+  }
 });
 
 it('pans the sheet with two fingers even with a little drift in finger spacing', () => {

@@ -1,3 +1,4 @@
+import { DockHandle, DockSettings, FavoriteSwatches, SaveFavorite, type TabletTools } from './TabletTools';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Pen,
@@ -46,6 +47,8 @@ export const HIGHLIGHTER_PALETTE = [
 
 interface PenToolbarProps {
   tablet?: boolean;
+  tools?: TabletTools;
+  onSwap?: () => void;
   phone?: boolean;
   activeTool: PenTool;
   onSelectTool: (tool: PenTool) => void;
@@ -74,7 +77,7 @@ interface PenToolbarProps {
 }
 
 /** Which dropdown is currently open. Only one panel is ever visible at a time. */
-type ToolbarMenu = 'tool' | 'color' | 'size' | null;
+type ToolbarMenu = 'dock' | 'tool' | 'color' | 'size' | null;
 
 const TOOL_OPTIONS: {
   id: PenTool;
@@ -193,7 +196,7 @@ const MenuHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 export const PenToolbar: React.FC<PenToolbarProps> = ({
   phone = false,
-  tablet = false,
+  tablet = false, tools, onSwap,
   activeTool,
   onSelectTool,
   color,
@@ -282,11 +285,15 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
   return (
     <div
       ref={toolbarRef}
+      data-edge={tablet ? tools?.edge : undefined}
+      data-glass={tablet && tools?.glass || undefined}
       data-ink-ui="pen-toolbar"
       data-phone-drawing={phone ? (showDrawingOptions ? 'all' : 'quick') : undefined}
       className="relative rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark select-none"
     >
       <div className="pen-toolbar-controls flex flex-wrap items-center justify-center gap-1 p-1.5">
+        {tablet && tools && onSwap && <DockHandle tools={tools} expanded={openMenu === 'dock'}
+          onOpen={() => toggleMenu('dock')} onSwap={() => { setOpenMenu(null); onSwap(); }} />}
         {tablet && <>
           {([
             ['fountain', 'Fountain pen', Feather], ['pen', 'Ballpoint pen', Pen],
@@ -336,6 +343,17 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
 
         <span className={DIVIDER} aria-hidden="true" />
 
+        {tablet && tools && <FavoriteSwatches tools={tools} color={color} width={width} active={activeTool}
+          choose={f => {
+            if (f.tool && f.width) {
+              onSelectTool(f.tool);
+              onChangeWidth(f.width);
+            } else if (isEraser || activeTool === 'select' || activeTool === 'text') {
+              onSelectTool(lastWritingTool || 'fountain');
+            }
+            onChangeColor(f.color);
+            setOpenMenu(null);
+          }} />}
         {/* Ink color */}
         <button
           type="button"
@@ -375,7 +393,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
         <span className={DIVIDER} aria-hidden="true" />
 
         {/* Stylus-only palm shield */}
-        <button
+        {!tablet && <button
           type="button"
           onClick={onToggleStylusOnly}
           title={
@@ -392,7 +410,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           }`}
         >
           {isStylusOnly ? <ShieldCheck className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4 opacity-70" />}
-        </button>
+        </button>}
 
         {!tablet && <>
         {/* Scribble to text */}
@@ -472,9 +490,20 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
 
       {/* ---------- Dropdown panels ---------- */}
 
+      {openMenu === 'dock' && tools && (
+        <div ref={panelRef} id={panelId} className={PANEL} role="group" aria-label="Toolbar options">
+          <DockSettings tools={tools} />
+        </div>
+      )}
       {openMenu === 'tool' && (
         <div ref={panelRef} id={panelId} className={`${PANEL} w-[248px] max-h-[70vh] overflow-y-auto`} role="group" aria-label="Tools">
           {tablet && <div className="tablet-extra-tools">
+            <button type="button" className="compact-redo" disabled={!canRedo}
+              onClick={() => { closeMenu(); onRedo(); }}><Redo2 size={17} /> Redo stroke</button>
+            <button type="button" aria-pressed={isStylusOnly} onClick={onToggleStylusOnly}>
+              {isStylusOnly ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />} Stylus only {isStylusOnly ? 'on' : 'off'}
+            </button>
+            <button type="button" onClick={() => toggleMenu('dock')}><Ellipsis size={17} /> Toolbar options</button>
             <button type="button" disabled={!hasStrokes} onClick={() => { closeMenu(); onScribbleToText(); }}><Wand2 size={17} /> Convert to text</button>
             <button type="button" onClick={() => { closeMenu(); onOpenSPenMenu?.(); }}><Sparkles size={17} /> Pen presets</button>
             <button type="button" onClick={() => { closeMenu(); onToggleSPenLog?.(); }}><ClipboardCopy size={17} /> Pen diagnostics</button>
@@ -626,6 +655,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
               {color}
             </span>
           </div>
+          {tablet && tools && <SaveFavorite tools={tools} color={color} width={width} active={activeTool} />}
         </div>
       )}
 

@@ -37,6 +37,7 @@ import {
 import { setTableDimension, tableBoxSelector, tableDimensions } from '../utils/noteTable';
 import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
+import { useTabletTools } from './TabletTools';
 import { SPenQuickMenu } from './SPenQuickMenu';
 import { NoteArrowLayer } from './NoteArrowLayer';
 import {
@@ -868,13 +869,26 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   }, []);
   useLayoutEffect(() => cancelInkFrame, [cancelInkFrame, noteId]);
 
+  // Keep saved ink portable between themes. Only lift dark colors for the
+  // default dark sheet, leaving custom paper and highlighter colors alone.
+  const darkSheet = isTablet && isDarkMode && !pageColor;
+  const displayStroke = useCallback((stroke: Stroke): Stroke => {
+    if (!darkSheet || stroke.tool === 'highlighter' || isLightInk(stroke.color)) return stroke;
+    const hex = stroke.color.slice(1);
+    if (hex.length !== 6) return stroke;
+    const rgb = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+    const amount = Math.max(0, 1 - Math.max(...rgb) / 180);
+    const channels = rgb.map(c => Math.round(c + (255 - c) * (0.35 + 0.5 * amount)));
+    return { ...stroke, color: 'rgb(' + channels.join(',') + ')' };
+  }, [darkSheet]);
+
   const paintInk = useCallback((finish: boolean) => {
     const stroke = currentStrokeRef.current;
     const ctx = canvasRef.current?.getContext('2d');
     if (!stroke || !ctx) return;
-    nextSegment.current = renderStrokeSegments(ctx, stroke, renderScaleRef.current || 1,
+    nextSegment.current = renderStrokeSegments(ctx, displayStroke(stroke), renderScaleRef.current || 1,
       nextSegment.current, finish);
-  }, []);
+  }, [displayStroke]);
 
   // Rebuild both layers only when the existing ink or page geometry changes.
   const redraw = useCallback(() => {
@@ -896,14 +910,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const visibleStrokes = previewStrokesRef.current ?? strokesRef.current;
     for (const stroke of visibleStrokes) {
       if ((stroke.layer ?? 'front') === 'back' && backCtx) {
-        renderStroke(backCtx, stroke, scale);
+        renderStroke(backCtx, displayStroke(stroke), scale);
       } else {
-        renderStroke(ctx, stroke, scale);
+        renderStroke(ctx, displayStroke(stroke), scale);
       }
     }
 
     paintInk(false);
-  }, [cancelInkFrame, paintInk]);
+  }, [cancelInkFrame, paintInk, displayStroke]);
 
   /**
    * Atomically commits a stroke change: records an undo snapshot, updates the
@@ -1207,6 +1221,28 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     // The opening fit is intentionally computed once, from the first layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep an automatically fitted tablet page in view across rotation, split
+  // view and side docking. Leave a deliberately zoomed page alone.
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!isTablet || !scroll || isCanvas) return;
+    let previousWidth = scroll.clientWidth;
+    const fit = (width: number) => getFitWidthZoom(width, pageSize.width, 24);
+    const observer = new ResizeObserver(() => {
+      const width = scroll.clientWidth;
+      if (!width || width === previousWidth) return;
+      const before = fit(previousWidth);
+      previousWidth = width;
+      if (Math.abs(zoomRef.current - Math.min(1, before)) < 0.002) {
+        applyZoom(Math.min(1, fit(width)));
+      } else if (Math.abs(zoomRef.current - before) < 0.002) {
+        applyZoom(fit(width));
+      }
+    });
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [applyZoom, isCanvas, isTablet, pageSize.width]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -2666,7 +2702,12 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
   };
 
+  const tabletTools = useTabletTools();
+  const previousTool = useRef({ tool: 'eraser' as PenTool, color: penColor, width: penWidth });
   const handleManualToolSelect = (tool: PenTool) => {
+    if (selectedToolRef.current !== tool && selectedToolRef.current !== 'text') {
+      previousTool.current = { tool: selectedToolRef.current, color: penColor, width: penWidth };
+    }
     setSelectedTool(tool);
     selectedToolRef.current = tool;
     // A pending arrow drag never survives a tool change.
@@ -2971,6 +3012,15 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const drawingTools = (
     <PenToolbar
       tablet={isTablet}
+      tools={tabletTools}
+      onSwap={() => {
+        const previous = previousTool.current;
+        handleManualToolSelect(previous.tool);
+        if (previous.tool !== 'eraser' && previous.tool !== 'select') {
+          setPenColor(previous.color);
+          setPenWidth(previous.width);
+        }
+      }}
       phone={isPhone && !!textEditor && !!onChangeBackground}
       activeTool={activeTool}
       onSelectTool={handleManualToolSelect}
@@ -3000,7 +3050,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   );
 
   return (
-    <div className="flex flex-col w-full h-full min-h-0 flex-1 relative select-none">
+    <div className="flex flex-col w-full h-full min-h-0 flex-1 relative select-none"
+      data-writing-edge={isTablet ? tabletTools.edge : undefined}>
       <input ref={replacementInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp"
         hidden onChange={async (event) => {
           const file = event.target.files?.[0];

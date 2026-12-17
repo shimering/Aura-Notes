@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronLeft, PanelLeft } from 'lucide-react';
+import { Check, ChevronLeft, CircleAlert, CloudOff, Maximize, Minimize, PanelLeft, RefreshCw } from 'lucide-react';
 import { Note, NotePageData, Stroke, InkBackground, PenTool, PageLayout, NoteArrow } from './types/note';
 import { AppSettings, DEFAULT_SETTINGS } from './types/settings';
 import { 
@@ -57,6 +57,24 @@ export default function App() {
   const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth);
   const isPhone = workspaceWidth < 640;
   const isTablet = !isPhone && window.matchMedia('(any-pointer: coarse)').matches;
+  const [focused, setFocused] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  useEffect(() => {
+    if (!isTablet) setFocused(false);
+    if (!focused) return;
+    const exit = (e: KeyboardEvent) => { if (e.key === 'Escape') setFocused(false); };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [focused, isTablet]);
   const [tabletTabs, setTabletTabs] = useState<HTMLDivElement | null>(null);
   const isDockedWorkspace = !isTablet && workspaceWidth >= 1024;
   const [phoneNotesOpen, setPhoneNotesOpen] = useState(isPhone);
@@ -889,6 +907,12 @@ export default function App() {
   );
   const showPhoneNotes = isPhone && (phoneNotesOpen || !activeNote);
   const showTabletDrawer = !isPhone && !isDockedWorkspace && isSidebarOpen;
+  const [SaveIcon, saveLabel] = saveError ? [CircleAlert, 'Save failed'] as const
+    : isSaving ? [RefreshCw, 'Saving'] as const
+    : !online || offlineAccountId ? [CloudOff, 'Offline'] as const
+    : syncError ? [CircleAlert, 'Sync failed'] as const
+    : isSyncing ? [RefreshCw, 'Syncing'] as const
+    : [Check, 'Saved on device'] as const;
   const pageControls = { pages, pageIndex, onSelect: openPage, onAdd: addPage, onDelete: deletePage };
 
   return (
@@ -934,7 +958,7 @@ export default function App() {
           searchInputRef={searchInputRef}
         />
 
-        <main inert={showPhoneNotes || showTabletDrawer} className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+        <main data-tablet-focus={isTablet && focused || undefined} inert={showPhoneNotes || showTabletDrawer} className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         {activeNote && activePage ? (
           <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden relative transition-all duration-300">
               <header className={isPhone ? 'phone-editor-header' : 'workspace-editor-header'} data-tablet={isTablet || undefined}>
@@ -947,8 +971,20 @@ export default function App() {
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
                   }} />
+                {isTablet && <button type="button" className="tablet-save" aria-label={saveLabel}
+                  title={saveLabel} data-warning={!!(saveError || syncError) || undefined}
+                  onClick={() => setIsSyncModalOpen(true)}>
+                  <SaveIcon size={16} /><span>{saveLabel}</span>
+                </button>}
                 {isTablet && <div className="tablet-modes" ref={setTabletTabs} />}
                 {isPhone || isTablet ? <PhonePagePicker key={activeNote.id} {...pageControls} /> : <NotePageBar {...pageControls} />}
+                {isTablet && <button type="button" className="tablet-focus-button"
+                  title={focused ? 'Exit focus mode' : 'Focus mode'}
+                  aria-label={focused ? 'Exit focus mode' : 'Focus mode'}
+                  onClick={() => {
+                    textEditorRef.current?.finishEditing();
+                    setFocused(!focused);
+                  }}>{focused ? <Minimize size={19} /> : <Maximize size={19} />}</button>}
               </header>
             {/* One page: typed text with ink above and behind it. */}
             <InkCanvas
