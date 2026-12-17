@@ -60,6 +60,24 @@ describe('note persistence in the workspace', () => {
     return match;
   }
 
+  it('keeps a tablet note visible when entering split view and leaves the keyboard closed on creation', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(any-pointer: coarse)' }));
+    await saveNote(note('existing'));
+    await mount();
+    expect(container.querySelector('.tablet-modes')).toBeTruthy();
+    await act(async () => button('Notes').click());
+    expect(container.querySelector('main')?.hasAttribute('inert')).toBe(true);
+    await act(async () => button('New note').click());
+    const title = container.querySelector<HTMLInputElement>('main [aria-label="Note title"]');
+    expect(title?.value).toBe('Untitled Note');
+    expect(document.activeElement).not.toBe(title);
+    vi.stubGlobal('innerWidth', 600);
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    expect(container.querySelector('main')?.hasAttribute('inert')).toBe(false);
+    expect(container.querySelector<HTMLElement>('#notes-sidebar')?.hidden).toBe(true);
+  });
+
   it('opens the full phone notes list and focuses the title of a new blank note', async () => {
     vi.stubGlobal('innerWidth', 390);
     await saveNote(note('existing', 'Existing note'));

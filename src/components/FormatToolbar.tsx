@@ -11,6 +11,7 @@ interface FormatToolbarProps {
   onApplyFormat: (command: string, value?: string) => void;
   compact?: boolean;
   quickActions?: ReactNode;
+  tablet?: boolean;
 }
 
 const FONT_FAMILIES = ['Arial', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana', 'Courier New'];
@@ -18,7 +19,7 @@ const FONT_SIZES = [
   ['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36'],
 ];
 
-export function FormatToolbar({ onApplyFormat, compact = false, quickActions }: FormatToolbarProps) {
+export function FormatToolbar({ onApplyFormat, compact = false, tablet, quickActions }: FormatToolbarProps) {
   const [showColors, setShowColors] = useState(false);
   const toolbar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -49,6 +50,18 @@ export function FormatToolbar({ onApplyFormat, compact = false, quickActions }: 
   if (quickActions) {
     return (
       <div className="phone-format-quick" aria-label="Quick formatting">
+        {tablet && <>
+          {command(Undo2, 'Undo text edit', 'undo')}
+          {command(Redo2, 'Redo text edit', 'redo')}
+          <select className="ribbon-select" aria-label="Text style" value=""
+            onChange={event => onApplyFormat('formatBlock', event.target.value)}>
+            <option value="" disabled>Style</option>
+            <option value="p">Body</option>
+            <option value="h1">Title</option>
+            <option value="h2">Heading</option>
+          </select>
+          {command(Underline, 'Underline', 'underline')}
+        </>}
         {command(Bold, 'Bold', 'bold')}
         {command(Italic, 'Italic', 'italic')}
         {command(List, 'Bullets', 'insertUnorderedList')}

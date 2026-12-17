@@ -95,6 +95,8 @@ interface InkCanvasProps {
   /** Reports the active tool so the host can reflect it in the text sheet. */
   onToolChange?: (tool: PenTool) => void;
   isPhone?: boolean;
+  isTablet?: boolean;
+  tabletTabs?: HTMLElement | null;
   /** The note's typed text, drawn between the back and front ink layers. */
   textLayer?: React.ReactNode;
   textEditor?: React.RefObject<TextEditorRef | null>;
@@ -264,6 +266,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   onRequestTextFocus,
   onToolChange,
   isPhone = false,
+  isTablet = false,
+  tabletTabs,
   textLayer,
   textEditor,
   background = 'none',
@@ -324,7 +328,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   // Detect dark mode for initial ink color
   const isDarkMode = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
 
-  const [selectedTool, setSelectedTool] = useState<PenTool>('text');
+  const [selectedTool, setSelectedTool] = useState<PenTool>(isTablet ? defaultTool : 'text');
   const [drawRequest, setDrawRequest] = useState(0);
   const [penColor, setPenColor] = useState<string>(defaultColor || (isDarkMode ? '#ffffff' : '#1e293b'));
   /** A tinted sheet stays pastel for dark ink and deepens for light ink. */
@@ -2966,6 +2970,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   const drawingTools = (
     <PenToolbar
+      tablet={isTablet}
       phone={isPhone && !!textEditor && !!onChangeBackground}
       activeTool={activeTool}
       onSelectTool={handleManualToolSelect}
@@ -3015,6 +3020,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             key={isPhone ? noteId : undefined}
             editor={textEditor}
             isPhone={isPhone}
+            isTablet={isTablet}
+            tabletTabs={tabletTabs}
             textActive={activeTool === 'text'}
             enableText={enableText}
             onFocusText={() => {
@@ -3279,7 +3286,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
         {/* Overlays that stay put while the page scrolls. */}
         <div className="pointer-events-none absolute inset-0 z-40">
-        {(!isPhone || isSpenLogOpen) && <div className="pointer-events-auto absolute bottom-4 left-4 z-10 flex flex-col items-start gap-1" data-ink-ui="stylus-status">
+        {((!isPhone && !isTablet) || isSpenLogOpen) && <div className="pointer-events-auto absolute bottom-4 left-4 z-10 flex flex-col items-start gap-1" data-ink-ui="stylus-status">
           <button
             type="button"
             onClick={toggleSpenLog}
@@ -3401,7 +3408,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         </div>
 
         {/* Bottom Right: Quick S Pen Floating Trigger Badge */}
-        {!isPhone && <div className="pointer-events-auto absolute bottom-4 right-4 z-10 flex items-center gap-2" data-ink-ui="floating-tools">
+        {!isPhone && !isTablet && <div className="pointer-events-auto absolute bottom-4 right-4 z-10 flex items-center gap-2" data-ink-ui="floating-tools">
           <button
             type="button"
             onClick={() => {

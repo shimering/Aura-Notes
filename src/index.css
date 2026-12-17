@@ -1237,3 +1237,70 @@ canvas.ink-canvas {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* Touch tablets keep the paper visible beneath two compact rows. */
+.workspace-editor-header[data-tablet] {
+  background: var(--notes-ui-glass);
+  padding-block: 4px;
+  border-bottom: 0;
+  gap: 12px;
+}
+.workspace-editor-header[data-tablet] input { min-height: 44px; font-size: 16px; }
+.workspace-editor-header[data-tablet] .workspace-notes-toggle {
+  background: transparent; border-color: transparent; color: var(--notes-ui-accent); box-shadow: none;
+}
+.tablet-modes { min-width: 0; max-width: 57%; }
+.tablet-modes .ribbon-tabs { gap: 3px; }
+.tablet-modes .ribbon-tabs button, .tablet-ink-tool {
+  display: grid; place-items: center; min-height: 44px; min-width: 44px;
+  padding: 0 14px; border: 0; border-radius: 13px; font-size: 14px;
+  font-weight: 600; color: var(--notes-ui-muted); background: transparent;
+}
+.tablet-modes .ribbon-tabs button[aria-selected=true], .tablet-ink-tool[aria-pressed=true] {
+  background: var(--notes-ui-active); color: var(--notes-ui-accent); box-shadow: none;
+}
+.tablet-modes .ribbon-tabs button[aria-selected=true] { font-weight: 750; }
+.tablet-ink-tool { padding: 0; flex: none; }
+.tablet-ink-tool[aria-pressed=true] { box-shadow: inset 0 -3px var(--notes-ui-accent); }
+.workspace-editor-header[data-tablet] .phone-pages-trigger { padding-inline: 10px; border: 1px solid var(--notes-ui-line); }
+.workspace-editor-header[data-tablet] .phone-pages { width: min(420px,90vw); inset: 64px 16px auto auto; color: var(--notes-ui-text); }
+.workspace-ribbon[data-tablet] .ribbon-panel { border-radius: 0; }
+.workspace-ribbon[data-tablet] .pen-toolbar-controls {
+  justify-content: safe center; gap: clamp(4px,1vw,14px); padding: 4px 10px;
+}
+.workspace-ribbon[data-tablet] .pen-toolbar-controls button { width: 44px; padding: 0; justify-content: center; }
+.workspace-ribbon[data-tablet] .pen-toolbar-controls button[aria-label="More drawing tools"] {
+  background: transparent; color: var(--notes-ui-text); box-shadow: none; order: 1;
+}
+.workspace-ribbon[data-tablet] .pen-toolbar-controls button svg:only-child { width: 20px; height: 20px; }
+.workspace-ribbon[data-tablet] .pen-toolbar-controls > span { margin-inline: 0; }
+.workspace-ribbon[data-tablet] [aria-label="Tools"] { left: auto; right: max(10px, calc(50% - 340px)); translate: none; transform: none; }
+.workspace-ribbon[data-tablet] [aria-label="Tools"] button { min-height: 44px; }
+.workspace-ribbon[data-tablet] [data-ink-ui="pen-toolbar"] > .glass-panel,
+.tablet-format-options { background: #fff; }
+.dark .workspace-ribbon[data-tablet] [data-ink-ui="pen-toolbar"] > .glass-panel,
+.dark .tablet-format-options { background: #292334; }
+.tablet-extra-tools button:enabled:hover { background: var(--notes-ui-active); border-radius: 10px; }
+.tablet-extra-tools button { display: flex; width: 100%; align-items: center; gap: 12px; padding-inline: 10px; font-size: 14px; }
+.tablet-extra-tools button:disabled { opacity: .45; }
+@media (max-width: 760px) {
+  .workspace-editor-header[data-tablet] { gap: 4px; padding-inline: 6px; }
+  .tablet-modes .ribbon-tabs button { padding-inline: 9px; }
+  .workspace-ribbon[data-tablet] .pen-toolbar-controls { gap: 3px; }
+}
+.tablet-format, .tablet-format .phone-format-quick {
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: 100%;
+}
+.tablet-format .ribbon-select { min-height: 44px; font-size: 14px; }
+.tablet-format .phone-format-quick svg { width: 18px; height: 18px; }
+.tablet-format-options {
+  position: absolute; inset: calc(100% + 6px) 12px auto; max-width: 640px; margin-inline: auto;
+  border: 1px solid var(--ribbon-border); border-radius: 18px; padding: 8px;
+  background: var(--ribbon-panel); backdrop-filter: blur(30px); box-shadow: 0 14px 40px #19122b24;
+}
+.tablet-format-options .ribbon-home { display: grid; gap: 5px; padding: 0; }
+.tablet-format-options .ribbon-home .ribbon-group {
+  flex-wrap: wrap; justify-content: center; align-items: center; padding: 0; border: 0;
+}
+.tablet-format-options .ribbon-row { flex-wrap: wrap; justify-content: center; }
+.workspace-ribbon[data-tablet] .ribbon-groups { justify-content: safe center; }

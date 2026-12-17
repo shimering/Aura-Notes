@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import {
   AlignJustify, ArrowRight, ChevronDown, ChevronRight, ChevronUp, Circle, Ellipsis, FileText, Grid3x3, Image, Infinity as InfinityIcon,
@@ -27,6 +28,8 @@ const PAGE_LAYOUTS = [
 interface NoteRibbonProps {
   editor: RefObject<TextEditorRef | null>;
   isPhone?: boolean;
+  isTablet?: boolean;
+  tabletTabs?: HTMLElement | null;
   enableText: () => void;
   onFocusText: () => void;
   onFinishText: () => void;
@@ -56,13 +59,13 @@ interface NoteRibbonProps {
 }
 
 export function NoteRibbon({
-  editor, isPhone = false, enableText, onFocusText, onFinishText, onStartDrawing, onFitWidth, onZoom,
+  editor, isPhone = false, isTablet = false, tabletTabs, enableText, onFocusText, onFinishText, onStartDrawing, onFitWidth, onZoom,
   onInsertTextBox, onInsertTable, onInsertPicture, arrowMode, onArrowMode, textActive, drawRequest, drawingTools,
   orientation, background, pageColor, onOrientationChange, onBackgroundChange, onPageColorChange,
   selection, keyboardOpen = false, textEditing = false, viewport,
 }: NoteRibbonProps) {
   const id = useId();
-  const [standardTab, setStandardTab] = useState<StandardTab>('Insert');
+  const [standardTab, setStandardTab] = useState<StandardTab>(isTablet ? 'Draw' : 'Insert');
   const target = selection?.target;
   const [previousTarget, setPreviousTarget] = useState(target);
   const [previousEditing, setPreviousEditing] = useState(textEditing);
@@ -80,7 +83,8 @@ export function NoteRibbon({
     }
     setTabOverride(undefined);
   }
-  const tabs: readonly RibbonTab[] = selection ? [...TABS, selection.tab] : TABS;
+  const modes: readonly StandardTab[] = isTablet ? ['Draw', 'Home', 'Insert', 'Page Layout'] : TABS;
+  const tabs: readonly RibbonTab[] = selection ? [...modes, selection.tab] : modes;
   const showHeader = !isPhone || phonePanel === 'more';
   const typingOnPhone = isPhone && keyboardOpen && textEditing;
   const quickFormat = typingOnPhone && !showHeader;
@@ -97,9 +101,23 @@ export function NoteRibbon({
         list.scrollLeft = button.offsetLeft + button.offsetWidth - list.clientWidth;
       }
     }
-  }, [tab, showHeader]);
+  }, [tab, showHeader, tabletTabs]);
   const [preferCompact, setPreferCompact] = useState(true);
   const compact = isPhone || keyboardOpen || preferCompact;
+  const [moreFormat, setMoreFormat] = useState(false);
+  const formatArea = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!moreFormat) return;
+    if (!isTablet || tab !== 'Home') {
+      setMoreFormat(false);
+      return;
+    }
+    const dismiss = (event: PointerEvent) => {
+      if (!formatArea.current?.contains(event.target as Node)) setMoreFormat(false);
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [moreFormat, tab, isTablet]);
   const [showTable, setShowTable] = useState(false);
   const [message, setMessage] = useState('');
   const pictureInput = useRef<HTMLInputElement>(null);
@@ -152,6 +170,8 @@ export function NoteRibbon({
   };
 
   const selectTab = (next: RibbonTab) => {
+    if (isTablet && next === 'Draw') onStartDrawing();
+    if (isTablet && next === 'Home') onFocusText();
     const standard = TABS.find((name) => name === next);
     if (standard) setStandardTab(standard);
     setTabOverride(next);
@@ -186,16 +206,13 @@ export function NoteRibbon({
       }}>Done</button>
   );
 
-  return (
-    <section className={`note-ribbon ${isPhone ? 'phone-ribbon' : 'workspace-ribbon'}`} data-compact={compact}
-      data-keyboard-open={keyboardOpen} aria-label="Note ribbon" onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !isPhone || !phoneToolsOpen || typingOnPhone || event.defaultPrevented) return;
-        event.preventDefault();
-        collapsePhoneTools();
-        phoneToolsTrigger.current?.focus();
-      }}>
-      <div className={isPhone ? 'phone-ribbon-panel' : 'contents'}>
-      {showHeader && <div className="ribbon-header">
+  const modeLabel = (name: RibbonTab) => {
+    if (!isTablet) return name;
+    if (name === 'Home') return 'Type';
+    if (name === 'Page Layout') return 'Paper';
+    return name.replace(' Tools', '');
+  };
+  const modeTabs = (
         <div className="ribbon-tabs" role="tablist" aria-label="Ribbon tabs">
           {tabs.map((name, index) => (
             <button key={name} type="button" role="tab" id={`${id}-tab-${index}`}
@@ -214,10 +231,24 @@ export function NoteRibbon({
                 selectTab(tabs[next]);
                 document.getElementById(`${id}-tab-${next}`)?.focus();
               }}>
-              {name}
+              {modeLabel(name)}
             </button>
           ))}
         </div>
+  );
+
+  return (
+    <section data-tablet={isTablet || undefined} className={`note-ribbon ${isPhone ? 'phone-ribbon' : 'workspace-ribbon'}`} data-compact={compact}
+      data-keyboard-open={keyboardOpen} aria-label="Note ribbon" onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !isPhone || !phoneToolsOpen || typingOnPhone || event.defaultPrevented) return;
+        event.preventDefault();
+        collapsePhoneTools();
+        phoneToolsTrigger.current?.focus();
+      }}>
+      <div className={isPhone ? 'phone-ribbon-panel' : 'contents'}>
+      {isTablet && tabletTabs && createPortal(modeTabs, tabletTabs)}
+      {showHeader && !isTablet && <div className="ribbon-header">
+        {modeTabs}
         <div className="ribbon-header-tools">
           {isPhone && !typingOnPhone && <div className="phone-zoom-actions" role="group" aria-label="Page zoom">
             <button type="button" className="phone-editor-action" aria-label="Zoom out" onClick={() => onZoom?.('out')}>
@@ -254,7 +285,22 @@ export function NoteRibbon({
             else closeInsert(true);
           }
         }}>
-        {tab === 'Home' && (
+        {tab === 'Home' && isTablet && (
+          <div className="tablet-format" ref={formatArea} onKeyDown={event => {
+            if (event.key === 'Escape') setMoreFormat(false);
+          }}>
+            <FormatToolbar compact quickActions={
+              <button type="button" className="ribbon-command" aria-expanded={moreFormat}
+                onMouseDown={event => event.preventDefault()} onClick={() => setMoreFormat(!moreFormat)}>
+                More <ChevronDown size={14} />
+              </button>}
+              tablet onApplyFormat={(command, value) => void edit(current => current.applyFormat(command, value))} />
+            {moreFormat && <div className="tablet-format-options">
+              <FormatToolbar compact onApplyFormat={(command, value) => void edit(current => current.applyFormat(command, value))} />
+            </div>}
+          </div>
+        )}
+        {tab === 'Home' && !isTablet && (
           <FormatToolbar compact={compact} quickActions={quickFormat ? <>{phoneMoreButton}{phoneDoneButton}</> : undefined}
             onApplyFormat={(command, value) =>
             void edit((current) => current.applyFormat(command, value))} />

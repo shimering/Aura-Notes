@@ -159,10 +159,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onKeyDown={(event) => {
           if (isDrawer && event.key === 'Escape' && !event.defaultPrevented) onToggleOpen();
         }}
-        className={`fixed lg:relative bottom-0 top-[var(--app-safe-top)] lg:top-auto left-0 z-40 flex-shrink-0 flex flex-col bg-surface-light dark:bg-surface-dark border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
+        className={`${isDrawer ? 'fixed top-[var(--app-safe-top)]' : 'fixed lg:relative top-[var(--app-safe-top)] lg:top-auto'} bottom-0 left-0 z-40 flex-shrink-0 flex flex-col bg-surface-light dark:bg-surface-dark border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
           isOpen 
             ? 'w-80 border-r translate-x-0 opacity-100' 
-            : `${isDrawer ? 'w-80' : 'w-0'} border-r-0 -translate-x-full lg:translate-x-0 opacity-0 pointer-events-none`
+            : `${isDrawer ? 'w-80' : 'w-0'} border-r-0 -translate-x-full opacity-0 pointer-events-none`
         }`}
       >
         <div className="w-80 h-full min-h-0 flex flex-col flex-shrink-0 notes-list-frame">

@@ -45,6 +45,7 @@ export const HIGHLIGHTER_PALETTE = [
 ];
 
 interface PenToolbarProps {
+  tablet?: boolean;
   phone?: boolean;
   activeTool: PenTool;
   onSelectTool: (tool: PenTool) => void;
@@ -192,6 +193,7 @@ const MenuHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 export const PenToolbar: React.FC<PenToolbarProps> = ({
   phone = false,
+  tablet = false,
   activeTool,
   onSelectTool,
   color,
@@ -285,6 +287,22 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
       className="relative rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark select-none"
     >
       <div className="pen-toolbar-controls flex flex-wrap items-center justify-center gap-1 p-1.5">
+        {tablet && <>
+          {([
+            ['fountain', 'Fountain pen', Feather], ['pen', 'Ballpoint pen', Pen],
+            ['highlighter', 'Highlighter', Highlighter], ['eraser', 'Eraser', Eraser],
+            ['select', 'Select', Lasso]
+          ] as const).map(([tool, label, Icon]) => (
+            <button key={tool} type="button" className="tablet-ink-tool" title={label}
+              aria-label={label} aria-pressed={activeTool === tool}
+              onClick={() => {
+                if (activeTool !== tool) pickTool(tool);
+                else toggleMenu(isEraser || tool === 'select' ? 'tool' : 'size');
+              }}>
+              <Icon size={20} />
+            </button>
+          ))}
+        </>}
         {phone && !showDrawingOptions && <>
           <button type="button" className="phone-editor-action" aria-label="Pen"
             aria-pressed={activeTool === lastWritingTool} onClick={() => pickTool(lastWritingTool || 'fountain')}>
@@ -297,8 +315,8 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
         <button
           type="button"
           onClick={() => toggleMenu('tool')}
-          title={`Tool: ${activeToolOption.label}`}
-          aria-label={`Drawing tool: ${activeToolOption.label}`}
+          title={tablet ? 'More drawing tools' : `Tool: ${activeToolOption.label}`}
+          aria-label={tablet ? 'More drawing tools' : `Drawing tool: ${activeToolOption.label}`}
           ref={(node) => { triggerRefs.current.tool = node; }}
           aria-controls={openMenu === 'tool' ? panelId : undefined}
           aria-expanded={openMenu === 'tool'}
@@ -306,13 +324,14 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             openMenu === 'tool' ? 'ring-2 ring-violet-400/70' : ''
           } ${phone && !showDrawingOptions ? 'phone-editor-action' : activeToolOption.accent}`}
         >
-          {(!phone || showDrawingOptions) && <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+          {tablet && <Ellipsis size={20} />}
+          {!tablet && <>{(!phone || showDrawingOptions) && <span className="flex h-4 w-4 shrink-0 items-center justify-center">
             {activeToolOption.icon}
           </span>}
           <span className="hidden min-w-0 flex-1 truncate text-left text-xs font-semibold sm:inline">
             {activeToolOption.label}
           </span>
-          <ChevronDown className={`w-3 h-3 shrink-0 opacity-80 transition ${openMenu === 'tool' ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-3 h-3 shrink-0 opacity-80 transition ${openMenu === 'tool' ? 'rotate-180' : ''}`} /></>}
         </button>
 
         <span className={DIVIDER} aria-hidden="true" />
@@ -375,6 +394,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           {isStylusOnly ? <ShieldCheck className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4 opacity-70" />}
         </button>
 
+        {!tablet && <>
         {/* Scribble to text */}
         <button
           type="button"
@@ -402,6 +422,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             <Sparkles className="w-4 h-4" />
           </button>
         )}
+        </>}
         {phone && showDrawingOptions && onToggleSPenLog && (
           <button type="button" className="phone-editor-action" aria-label="S Pen log" title="S Pen log"
             onClick={() => { closeMenu(); onToggleSPenLog(); }}><ClipboardCopy size={16} aria-hidden="true" /></button>
@@ -431,7 +452,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           >
             <Redo2 className="w-4 h-4" />
           </button>
-          <button
+          {!tablet && <button
             type="button"
             onClick={onClear}
             disabled={!hasStrokes}
@@ -440,7 +461,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             className="pen-secondary flex h-9 w-8 items-center justify-center rounded-xl text-ink-muted-light transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/30 disabled:opacity-30 disabled:cursor-not-allowed"
           >
             <Trash2 className="w-4 h-4" />
-          </button>
+          </button>}
         </div>
         {phone && <button type="button" className="phone-editor-action phone-drawing-options"
           aria-label="Drawing options" aria-expanded={showDrawingOptions} onClick={() => {
@@ -453,6 +474,13 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
 
       {openMenu === 'tool' && (
         <div ref={panelRef} id={panelId} className={`${PANEL} w-[248px] max-h-[70vh] overflow-y-auto`} role="group" aria-label="Tools">
+          {tablet && <div className="tablet-extra-tools">
+            <button type="button" disabled={!hasStrokes} onClick={() => { closeMenu(); onScribbleToText(); }}><Wand2 size={17} /> Convert to text</button>
+            <button type="button" onClick={() => { closeMenu(); onOpenSPenMenu?.(); }}><Sparkles size={17} /> Pen presets</button>
+            <button type="button" onClick={() => { closeMenu(); onToggleSPenLog?.(); }}><ClipboardCopy size={17} /> Pen diagnostics</button>
+            <button type="button" disabled={!hasStrokes} onClick={() => { closeMenu(); onClear(); }}><Trash2 size={17} /> Clear handwriting</button>
+          </div>}
+          {!tablet && <>
           <MenuHeading>Tool</MenuHeading>
           <div className="flex flex-col gap-0.5">
             {TOOL_OPTIONS.map((tool) => {
@@ -481,6 +509,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             })}
           </div>
 
+          </>}
           {activeTool === 'eraser' && (
             <>
               <div className="my-2 h-px bg-surface-subtle-light dark:bg-surface-subtle-dark" />

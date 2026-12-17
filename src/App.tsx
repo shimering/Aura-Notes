@@ -56,8 +56,13 @@ export default function App() {
   const keyboardOpen = useKeyboardViewport();
   const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth);
   const isPhone = workspaceWidth < 640;
-  const isDockedWorkspace = workspaceWidth >= 1024;
-  const [phoneNotesOpen, setPhoneNotesOpen] = useState(true);
+  const isTablet = !isPhone && window.matchMedia('(any-pointer: coarse)').matches;
+  const [tabletTabs, setTabletTabs] = useState<HTMLDivElement | null>(null);
+  const isDockedWorkspace = !isTablet && workspaceWidth >= 1024;
+  const [phoneNotesOpen, setPhoneNotesOpen] = useState(isPhone);
+  useEffect(() => {
+    if (!isPhone) setPhoneNotesOpen(false);
+  }, [isPhone]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeNoteId, setActiveNoteIdState] = useState<string | null>(null);
   const [pageSelection, setPageSelection] = useState<{ noteId: string; pageId: string }>();
@@ -556,7 +561,7 @@ export default function App() {
       if (isPhone) setPhoneNotesOpen(false);
       else if (!isDockedWorkspace) setIsDrawerOpen(false);
     };
-    if (!templateId) {
+    if (!templateId && !isTablet) {
       // Touch browsers require focus during the tap to open the keyboard.
       flushSync(openNewNote);
       noteTitleRef.current?.focus();
@@ -932,7 +937,7 @@ export default function App() {
         <main inert={showPhoneNotes || showTabletDrawer} className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         {activeNote && activePage ? (
           <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden relative transition-all duration-300">
-              <header className={isPhone ? 'phone-editor-header' : 'workspace-editor-header'}>
+              <header className={isPhone ? 'phone-editor-header' : 'workspace-editor-header'} data-tablet={isTablet || undefined}>
                 {isPhone ? <button type="button" className="phone-editor-action" aria-controls="notes-sidebar" onClick={() => {
                   textEditorRef.current?.finishEditing();
                   setPhoneNotesOpen(true);
@@ -942,12 +947,15 @@ export default function App() {
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
                   }} />
-                {isPhone ? <PhonePagePicker key={activeNote.id} {...pageControls} /> : <NotePageBar {...pageControls} />}
+                {isTablet && <div className="tablet-modes" ref={setTabletTabs} />}
+                {isPhone || isTablet ? <PhonePagePicker key={activeNote.id} {...pageControls} /> : <NotePageBar {...pageControls} />}
               </header>
             {/* One page: typed text with ink above and behind it. */}
             <InkCanvas
               ref={inkCanvasRef}
               isPhone={isPhone}
+              isTablet={isTablet}
+              tabletTabs={tabletTabs}
               keyboardOpen={keyboardOpen}
               editingBox={editingBox}
               noteId={surfaceId}
