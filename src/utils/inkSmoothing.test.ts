@@ -1,8 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { getStrokesBoundingBox, getPressureWidth, eraseStrokesNearPoint, eraseStrokesPartial, isPointNearStroke } from './inkSmoothing';
+import { getStrokesBoundingBox, getPressureWidth, eraseStrokesNearPoint, eraseStrokesPartial, isPointNearStroke, renderStroke, renderStrokeSegments } from './inkSmoothing';
 import { Stroke } from '../types/note';
 
 describe('Ink Smoothing & Bounding Box', () => {
+  it.each(['pen', 'fountain', 'highlighter'] as const)('paints identical %s curves across frame boundaries and reload', (tool) => {
+    const paint = (batches: number[]) => {
+      const commands: number[][] = [];
+      const ctx = {
+        lineWidth: 0, save() {}, restore() {}, beginPath() {},
+        moveTo(...args: number[]) { commands.push(args); },
+        lineTo(...args: number[]) { commands.push(args); },
+        quadraticCurveTo(...args: number[]) { commands.push(args); },
+        stroke() { commands.push([this.lineWidth]); }
+      };
+      const canvas = ctx as unknown as CanvasRenderingContext2D;
+      const points = Array.from({ length: 16 }, (_, i) => ({ x: i, y: i * i, pressure: i / 16, time: i }));
+      const stroke: Stroke = { id: 'ink', tool, color: '#123', width: 4, points };
+      if (!batches.length) renderStroke(canvas, stroke, 2);
+      else {
+        let cursor = 0;
+        for (const n of batches) {
+          cursor = renderStrokeSegments(canvas, { ...stroke, points: points.slice(0, n) }, 2, cursor, false);
+        }
+        renderStrokeSegments(canvas, stroke, 2, cursor, true);
+      }
+      return commands;
+    };
+    expect(paint([1, 2, 3, 3, 7, 10, 16])).toEqual(paint([]));
+    expect(paint([4, 12])).toEqual(paint([]));
+  });
+
   it('correctly calculates dynamic pressure width for fountain and ballpoint', () => {
     const lightPressure = getPressureWidth(4, 0.2, 'fountain');
     const heavyPressure = getPressureWidth(4, 0.9, 'fountain');

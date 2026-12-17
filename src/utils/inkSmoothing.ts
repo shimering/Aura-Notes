@@ -34,8 +34,19 @@ export function renderStroke(
   stroke: Stroke,
   scale: number = 1
 ) {
+  renderStrokeSegments(ctx, stroke, scale, 0, true);
+}
+
+// Each interior curve is final as soon as its following point arrives.
+// Hold the last half-segment until lift so translucent ink is never overdrawn.
+export function renderStrokeSegments(
+  ctx: CanvasRenderingContext2D, stroke: Stroke, scale: number,
+  nextSegment: number, finish: boolean
+): number {
   const points = stroke.points;
-  if (!points || points.length === 0) return;
+  if (!points?.length || (!finish && (points.length < 3 || nextSegment >= points.length - 1))) {
+    return nextSegment;
+  }
 
   ctx.save();
 
@@ -67,7 +78,7 @@ export function renderStroke(
     ctx.fillStyle = stroke.tool === 'eraser' ? 'rgba(0,0,0,1)' : stroke.color;
     ctx.fill();
     ctx.restore();
-    return;
+    return 1;
   }
 
   if (points.length === 2) {
@@ -79,24 +90,23 @@ export function renderStroke(
     ctx.lineTo(p1.x * scale, p1.y * scale);
     ctx.stroke();
     ctx.restore();
-    return;
+    return 2;
   }
 
   // Multi-point stroke with dynamic Bézier interpolation
   // 1. Initial segment from points[0] to mid(points[0], points[1])
-  const firstP = points[0];
-  const secondP = points[1];
-  const firstMidX = (firstP.x + secondP.x) / 2;
-  const firstMidY = (firstP.y + secondP.y) / 2;
-
-  ctx.lineWidth = getPressureWidth(stroke.width, firstP.pressure, stroke.tool) * scale;
-  ctx.beginPath();
-  ctx.moveTo(firstP.x * scale, firstP.y * scale);
-  ctx.lineTo(firstMidX * scale, firstMidY * scale);
-  ctx.stroke();
+  if (nextSegment === 0) {
+    const firstP = points[0];
+    const secondP = points[1];
+    ctx.lineWidth = getPressureWidth(stroke.width, firstP.pressure, stroke.tool) * scale;
+    ctx.beginPath();
+    ctx.moveTo(firstP.x * scale, firstP.y * scale);
+    ctx.lineTo((firstP.x + secondP.x) / 2 * scale, (firstP.y + secondP.y) / 2 * scale);
+    ctx.stroke();
+  }
 
   // 2. Interior curves from mid1 to mid2
-  for (let i = 1; i < points.length - 1; i++) {
+  for (let i = Math.max(1, nextSegment); i < points.length - 1; i++) {
     const p0 = points[i - 1];
     const p1 = points[i];
     const p2 = points[i + 1];
@@ -116,6 +126,10 @@ export function renderStroke(
   }
 
   // 3. Final segment from last midpoint to points[last]
+  if (!finish) {
+    ctx.restore();
+    return points.length - 1;
+  }
   const lastP = points[points.length - 1];
   const prevP = points[points.length - 2];
   const lastMidX = (prevP.x + lastP.x) / 2;
@@ -128,6 +142,7 @@ export function renderStroke(
   ctx.stroke();
 
   ctx.restore();
+  return points.length;
 }
 
 /**

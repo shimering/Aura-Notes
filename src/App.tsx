@@ -98,6 +98,10 @@ export default function App() {
   const failedSaves = useRef(new Map<string, Note>());
   const deletingNotes = useRef(new Set<string>());
   const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const inkBusyUntil = useRef(0);
+  const markInkActivity = useCallback(() => {
+    inkBusyUntil.current = Date.now() + 1800;
+  }, []);
 
   // Mutable refs to prevent stale closure race conditions
   const notesRef = useRef<Note[]>(notes);
@@ -248,6 +252,12 @@ export default function App() {
     syncRequestedWhileBusy.current = false;
     const prefs = settingsRef.current;
     if (!prefs.autoSyncEnabled) return;
+    const remaining = inkBusyUntil.current - Date.now();
+    if (remaining > 0) {
+      clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = setTimeout(() => retrySyncRef.current(), remaining);
+      return;
+    }
     if (accountRef.current) {
       void executeAccountSync();
     } else if (!getStorageNamespace() && prefs.syncVaultKey) {
@@ -383,6 +393,11 @@ export default function App() {
 
     const pullLatest = () => {
       const run = () => {
+        if (inkBusyUntil.current > Date.now()) {
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(run, inkBusyUntil.current - Date.now());
+          return;
+        }
         // A sync already in flight will see the newest server state anyway.
         if (isSyncingRef.current) {
           if (attempts++ < 15) retryTimer = setTimeout(run, 800);
@@ -507,6 +522,7 @@ export default function App() {
 
   // Update Stylus Ink Strokes with timestamp
   const handleUpdateStrokes = (strokes: Stroke[]) => {
+    markInkActivity();
     updateActivePage({ inkStrokes: strokes });
   };
 
@@ -937,6 +953,7 @@ export default function App() {
               noteId={surfaceId}
               strokes={activePage.inkStrokes || []}
               onChangeStrokes={handleUpdateStrokes}
+              onInkActivity={markInkActivity}
               arrows={activePage.arrows || []}
               onChangeArrows={handleUpdateArrows}
               onScribbleToText={() => setIsScribbleModalOpen(true)}

@@ -353,6 +353,48 @@ it.each([
   expect(container.querySelector('.note-insertion-point')).toBeNull();
 });
 
+it('flushes rapid pen strokes on lift without clearing either layer, even with resting touches', () => {
+  const ctx = {
+    clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(),
+    moveTo: vi.fn(), lineTo: vi.fn(), quadraticCurveTo: vi.fn(), stroke: vi.fn()
+  };
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const canvas = container.querySelector('.ink-canvas')!;
+  const event = new Event('touchstart', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'touches', { value: [1, 2].map(identifier =>
+    ({ identifier, target: canvas, clientX: identifier * 40, clientY: 80 })) });
+  act(() => canvas.dispatchEvent(event));
+  ctx.clearRect.mockClear();
+  for (let i = 0; i < 20; i++) {
+    pointer(canvas, 'pointerdown', i, 10, 'pen', 1);
+    pointer(canvas, 'pointermove', i, 20, 'pen', 1);
+    pointer(canvas, 'pointermove', i, 30, 'pen', 1);
+    pointer(canvas, 'pointerup', i, 30, 'pen');
+  }
+  expect(onChangeStrokes).toHaveBeenCalledTimes(20);
+  expect(onChangeStrokes.mock.lastCall?.[0]).toHaveLength(20);
+  expect(ctx.quadraticCurveTo).toHaveBeenCalledTimes(20);
+  expect(ctx.clearRect).not.toHaveBeenCalled();
+});
+
+it('keeps an iPad Pencil stroke open through zero force and records dots without hover ink', () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  act(() => root.render(<InkCanvas noteId="ipad" defaultTool="pen" strokes={[]}
+    onChangeStrokes={onChangeStrokes} onScribbleToText={() => {}} />));
+  const canvas = container.querySelector('.ink-canvas')!;
+  pointer(canvas, 'pointerdown', 20, 20, 'pen', 1);
+  pointer(canvas, 'pointermove', 21, 21, 'pen', 1);
+  pointer(canvas, 'pointermove', 22, 22, 'pen', 0);
+  pointer(canvas, 'pointermove', 23, 23, 'pen', 0);
+  pointer(canvas, 'pointermove', 24, 24, 'pen', 1);
+  expect(onChangeStrokes).not.toHaveBeenCalled();
+  pointer(canvas, 'pointerup', 24, 24, 'pen');
+  pointer(canvas, 'pointermove', 25, 25, 'pen');
+  pointer(canvas, 'pointerdown', 27, 27, 'pen', 1);
+  pointer(canvas, 'pointerup', 27, 27, 'pen');
+  expect(onChangeStrokes.mock.lastCall?.[0].map((s: Stroke) => s.points.length)).toEqual([5, 1]);
+});
+
 it('switches from Text to Draw on the first pen contact and records that stroke', () => {
   const editorRef = createRef<TextEditorRef>();
   act(() => root.render(<InkCanvas noteId="scratch" defaultTool="pen" strokes={[]} textEditor={editorRef}

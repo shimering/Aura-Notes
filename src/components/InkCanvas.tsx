@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Stroke, StrokePoint, PenTool, InkBackground, EraserMode, SelectMode, TextBlockLayout, PageLayout, NoteArrow, ArrowKind } from '../types/note';
-import { renderStroke, eraseStrokesNearPoint, eraseStrokesPartial } from '../utils/inkSmoothing';
+import { renderStroke, renderStrokeSegments, eraseStrokesNearPoint, eraseStrokesPartial } from '../utils/inkSmoothing';
 import { InkHistory } from '../utils/inkHistory';
 import { isLightInk } from '../utils/inkBackground';
 import {
@@ -88,6 +88,7 @@ interface InkCanvasProps {
   editingBox?: HTMLElement | null;
   strokes: Stroke[];
   onChangeStrokes: (strokes: Stroke[]) => void;
+  onInkActivity?: () => void;
   onScribbleToText: () => void;
   /** Asks the page to focus the text caret (Text tool, finger tap). */
   onRequestTextFocus?: () => void;
@@ -258,6 +259,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   editingBox,
   strokes,
   onChangeStrokes,
+  onInkActivity,
   onScribbleToText,
   onRequestTextFocus,
   onToolChange,
@@ -525,6 +527,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const zeroPressureSamplesRef = useRef<number>(0);
   const lastPenClientPosRef = useRef<{ x: number; y: number } | null>(null);
   const spenTipDownRef = useRef(false);
+  // iPadOS exposes Pencil contact separately from force. Hover and a light
+  // stroke can both report zero force, so track the actual pointer lifetime.
+  const pencilPointer = useRef<number | null>(null);
+  const isAppleTablet = /iPad/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const lastInkUiClickRef = useRef<{ control: HTMLElement; time: number } | null>(null);
 
   // Effective tool: If S Pen eraser is armed, tool is 'eraser', else selectedTool
@@ -830,6 +837,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   // Sync externally-provided strokes (note switch, OCR clear, cloud merge)
   useEffect(() => {
+    if (strokesRef.current === strokes) return;
     strokesRef.current = strokes;
     if (!isEraserDrawingRef.current && !currentStrokeRef.current) {
       previewStrokesRef.current = null;
@@ -848,8 +856,26 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteId]);
 
-  // Redraw all strokes across the two ink layers (back = behind the text).
+  const inkFrame = useRef<number | null>(null);
+  const nextSegment = useRef(0);
+  const cancelInkFrame = useCallback(() => {
+    if (inkFrame.current !== null) cancelAnimationFrame(inkFrame.current);
+    inkFrame.current = null;
+  }, []);
+  useLayoutEffect(() => cancelInkFrame, [cancelInkFrame, noteId]);
+
+  const paintInk = useCallback((finish: boolean) => {
+    const stroke = currentStrokeRef.current;
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!stroke || !ctx) return;
+    nextSegment.current = renderStrokeSegments(ctx, stroke, renderScaleRef.current || 1,
+      nextSegment.current, finish);
+  }, []);
+
+  // Rebuild both layers only when the existing ink or page geometry changes.
   const redraw = useCallback(() => {
+    cancelInkFrame();
+    nextSegment.current = 0;
     const canvas = canvasRef.current;
     const backCanvas = backCanvasRef.current;
     if (!canvas) return;
@@ -872,17 +898,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
     }
 
-    // Render current active stroke live
-    if (currentStrokeRef.current) {
-      renderStroke(ctx, currentStrokeRef.current, scale);
-    }
-  }, []);
+    paintInk(false);
+  }, [cancelInkFrame, paintInk]);
 
   /**
    * Atomically commits a stroke change: records an undo snapshot, updates the
    * local authoritative list, pushes it to the note, and repaints.
    */
-  const commitStrokes = useCallback((next: Stroke[]) => {
+  const commitStrokes = useCallback((next: Stroke[], alreadyPainted = false) => {
     const previous = strokesRef.current;
     if (previous === next) {
       redraw();
@@ -893,7 +916,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     previewStrokesRef.current = null;
     syncHistoryFlags();
     onChangeStrokes(next);
-    redraw();
+    if (!alreadyPainted) redraw();
   }, [onChangeStrokes, redraw, syncHistoryFlags]);
 
   /**
@@ -926,14 +949,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
     const stroke = currentStrokeRef.current;
     if (!stroke) return;
+    cancelInkFrame();
+    // A quick letter may end before the requested frame runs.
+    const keep = stroke.points.length > 1 || isAppleTablet;
+    if (keep) paintInk(true);
     currentStrokeRef.current = null;
-    // Discard single-point dots produced by palm brushes
-    if (stroke.points.length > 1) {
-      commitStrokes([...strokesRef.current, stroke]);
-    } else {
-      redraw();
+    nextSegment.current = 0;
+    if (keep) {
+      commitStrokes([...strokesRef.current, stroke], true);
     }
-  }, [commitStrokes, finishEraserDragPreview, redraw]);
+  }, [commitStrokes, finishEraserDragPreview, cancelInkFrame, paintInk, isAppleTablet]);
 
   /**
    * Drops whatever drag is open without committing it. A second finger landing
@@ -997,6 +1022,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       ? Math.max(0.2, Math.min(desired, CANVAS_MAX_BITMAP_SIZE / Math.max(1, width),
         CANVAS_MAX_BITMAP_SIZE / Math.max(1, height)))
       : Math.max(1, desired);
+    if (renderScaleRef.current === scale && canvas.width === Math.floor(width * scale) &&
+      canvas.height === Math.floor(height * scale) && canvas.style.width === `${width}px` &&
+      canvas.style.height === `${height}px`) return;
     renderScaleRef.current = scale;
 
     canvas.width = Math.floor(width * scale);
@@ -1298,6 +1326,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
     const onTouchStart = (event: TouchEvent) => {
       stopCoast();
+      if (pencilPointer.current !== null && isStylusActiveRef.current && event.cancelable) {
+        event.preventDefault();
+      }
       const touches = touchesInViewport(event);
       updateGesture(touches);
       if (isPinchingRef.current) {
@@ -1384,7 +1415,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         single = null;
       }
       if (touches.length < 2) gesture = null;
-      // Suppress ink until both fingers from the gesture are off the page.
+      // Suppress finger actions until both fingers lift. A pen can still write.
       if (touches.length === 0) isPinchingRef.current = false;
     };
 
@@ -1559,9 +1590,17 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const onControl = isInkUiTarget(e.target);
       lastStylusActiveTimeRef.current = Date.now();
       lastPenClientPosRef.current = { x: e.clientX, y: e.clientY };
-      gesture.pointer(kind, e, !onControl);
-      spenTipDownRef.current = gesture.tipDown;
-      const contact = gesture.tipDown;
+      if (isAppleTablet) {
+        if (kind === 'down' && !onControl && e.button === 0) pencilPointer.current = e.pointerId;
+        if ((kind === 'up' || kind === 'cancel') && pencilPointer.current === e.pointerId) {
+          pencilPointer.current = null;
+        }
+        spenTipDownRef.current = pencilPointer.current === e.pointerId;
+      } else {
+        gesture.pointer(kind, e, !onControl);
+        spenTipDownRef.current = gesture.tipDown;
+      }
+      const contact = spenTipDownRef.current;
       const last = lastLoggedMoveRef.current;
       const now = Date.now();
       if (kind !== 'move' || e.buttons !== last.buttons || contact !== last.contact || now - last.time >= 60) {
@@ -1593,6 +1632,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
     const reset = () => {
       gesture.reset();
+      pencilPointer.current = null;
       spenTipDownRef.current = false;
       if (isStylusActiveRef.current) {
         spenDragActions.current.commitActiveDrag();
@@ -1617,7 +1657,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       window.removeEventListener('keyup', onKey, true);
       window.removeEventListener('blur', reset);
     };
-  }, [clickInkUiControl, logSpenSample, openQuickMenu]);
+  }, [clickInkUiControl, logSpenSample, openQuickMenu, isAppleTablet]);
 
   /**
    * Applies the currently selected eraser mode at a canvas point.
@@ -2350,8 +2390,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || isPinchingRef.current || transformDragRef.current || selectionPointerRef.current !== null) return;
     const pen = e.pointerType === 'pen';
+    if (e.button !== 0 || (!pen && isPinchingRef.current) || transformDragRef.current || selectionPointerRef.current !== null) return;
     if (pen && !spenTipDownRef.current) return;
     const target = e.target as Element;
     if (isInkUiTarget(target) || (!pen && !arrowModeRef.current && target.closest('a[href]'))) return;
@@ -2419,6 +2459,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
     const isEraserNow = isSpenEraserArmedRef.current || selectedToolRef.current === 'eraser';
     const startPoint = getCanvasPoint(e);
+    if (pen && isAppleTablet) e.preventDefault();
+    onInkActivity?.();
 
     if (isEraserNow) {
       isEraserDrawingRef.current = true;
@@ -2427,13 +2469,13 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const { remaining, hasErased } = eraseAtPoint(strokesRef.current, startPoint.x, startPoint.y);
       if (hasErased) {
         previewStrokesRef.current = remaining;
+        redraw();
       }
     } else {
       isEraserDrawingRef.current = false;
+      nextSegment.current = 0;
       currentStrokeRef.current = buildInkStroke(startPoint);
     }
-
-    redraw();
   };
 
   // Pointer Move (coalesced 120Hz events loop)
@@ -2449,7 +2491,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
       return;
     }
-    if (isPinchingRef.current) return;
+    if (isPinchingRef.current && e.pointerType !== 'pen') return;
     if (selectionPointerRef.current === e.pointerId) {
       if (selectionTravel(e.clientX, e.clientY) >= SELECTION_TAP_SLOP) selectionDragged.current = true;
       if (selectionDragged.current) {
@@ -2481,7 +2523,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     // still open and hovering used to keep carving ink away. Close it after a
     // second sample so one odd reading cannot split a stroke; pens that never
     // report pressure keep the old behaviour.
-    if (e.pointerType === 'pen' && nativeEvent.pressure === 0 && dragSawPressureRef.current) {
+    if (e.pointerType === 'pen' && !isAppleTablet && nativeEvent.pressure === 0 && dragSawPressureRef.current) {
       zeroPressureSamplesRef.current += 1;
       if (zeroPressureSamplesRef.current >= 2) {
         commitActiveDrag();
@@ -2495,6 +2537,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
 
     const rawEvents = nativeEvent.getCoalescedEvents?.() ?? [];
+    if (currentStrokeRef.current || isEraserDrawingRef.current) onInkActivity?.();
     const coalescedEvents = rawEvents.length > 0 ? rawEvents : [nativeEvent];
 
     const isEraserNow = isSpenEraserArmedRef.current || selectedToolRef.current === 'eraser';
@@ -2549,7 +2592,12 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       });
     }
 
-    redraw();
+    if (inkFrame.current === null) {
+      inkFrame.current = requestAnimationFrame(() => {
+        inkFrame.current = null;
+        paintInk(false);
+      });
+    }
   };
 
   // End the drag without changing the independent side-button state.
@@ -2558,7 +2606,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       finishArrowDraft(true);
       return;
     }
-    if (isPinchingRef.current) return;
+    if (isPinchingRef.current && e.pointerType !== 'pen') return;
     if (e.pointerType === 'touch') {
       const tap = touchTap.current;
       if (tap?.pointer === e.pointerId) {
