@@ -73,6 +73,18 @@ async function checkTextBox(page, button, tab, cdp) {
   await page.touchscreen.tap(active.x - 45, active.y + 20);
   assert.equal(await box.count(), 0);
   assert.equal(await page.locator('.text-box-tools').count(), 0);
+  const paper = await page.locator('.note-paper').boundingBox();
+  const x = paper.x + paper.width * 0.72;
+  const y = paper.y + 310;
+  const count = await page.locator('[data-note-positioned]').count();
+  await page.touchscreen.tap(x, y);
+  assert.equal(await box.count(), 0);
+  await page.touchscreen.tap(x, y);
+  assert.equal(await page.locator('[data-note-positioned]').count(), count + 1);
+  assert.ok((await geometry()).focused);
+  await page.keyboard.type('New at the tap');
+  assert.equal(await box.textContent(), 'New at the tap');
+  await tab('Draw');
 }
 async function check(browser, width, height) {
   const page = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width, height } });

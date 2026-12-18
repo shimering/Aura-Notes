@@ -232,23 +232,24 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   expect(container.querySelector('[data-ink-ui="selection"]')).toBeNull();
   expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(2);
 
-  pointer('pointerdown');
+  // A separate tap can move the insertion marker without opening the editor.
+  pointer('pointerdown', 162, 81);
   // Dismissing contextual controls can shift the sheet before the finger lifts.
   vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 0, 0));
-  pointer('pointerup');
+  pointer('pointerup', 162, 81);
   expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(2);
   expect(container.querySelector('[contenteditable="true"]')).toBeNull();
   expect(container.querySelector<HTMLElement>('.note-insertion-point')?.style.top).toBe('81px');
   clickTextBox();
   const inserted = document.activeElement as HTMLElement;
   expect(inserted.dataset.notePositioned).toBe('true');
-  expect(inserted.style.left).toBe('132px');
+  expect(inserted.style.left).toBe('162px');
   expect(inserted.style.top).toBe('81px');
   expect(container.querySelector('.note-insertion-point')).toBeNull();
 
   // A tap inside the box being edited keeps the caret instead of selecting.
   const tapInserted = (type: string) => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 140, clientY: 130 });
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 172, clientY: 130 });
     Object.assign(event, { pointerId: 2, pointerType: 'touch', isPrimary: true, width: 10, height: 10 });
     act(() => inserted.dispatchEvent(event));
   };

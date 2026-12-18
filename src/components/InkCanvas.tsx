@@ -356,7 +356,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const selectionDragged = useRef(false);
   const [selectedBoxes, setSelectedBoxes] = useState<HTMLElement[]>([]);
   const [selectedTextBox, setSelectedTextBox] = useState<HTMLElement | null>(null);
-  const lastTextTap = useRef<{ box: HTMLElement; client: Point; time: number } | null>(null);
+  const lastTextTap = useRef<{ box: HTMLElement | null; client: Point; time: number } | null>(null);
+  const canvasPointerType = useRef('');
   const selectedBoxesRef = useRef<HTMLElement[]>([]);
   const [tableCell, setTableCell] = useState<HTMLTableCellElement | null>(null);
   const [editActions, setEditActions] = useState(false);
@@ -2025,12 +2026,13 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     };
   };
 
-  const insertTextBox = () => {
+  const insertTextBoxAt = (point: InsertionPosition) => {
     setSelection([]);
     enableText();
-    textEditor?.current?.insertTextBox(pointInEditor(getInsertionPosition()));
+    textEditor?.current?.insertTextBox(pointInEditor(point));
     setInsertionPoint(null);
   };
+  const insertTextBox = () => insertTextBoxAt(getInsertionPosition());
 
   const focusText = () => {
     if (selectedTextBox && getEditor()?.contains(selectedTextBox)) {
@@ -2409,13 +2411,21 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     placeCaret(box, { x: client.x + after.left - before.left, y: client.y + after.top - before.top });
   };
 
-  const handleTextBoxTap = (box: HTMLElement, client: Point, pressedAt: number) => {
+  const registerTextTap = (box: HTMLElement | null, client: Point, pressedAt: number) => {
     const now = performance.now();
     const previous = lastTextTap.current;
     lastTextTap.current = null;
-    if (!getEditor()?.contains(box) || now - pressedAt > TEXT_DOUBLE_TAP_MS) return;
+    if (now - pressedAt > TEXT_DOUBLE_TAP_MS) return null;
     if (previous?.box === box && now - previous.time <= TEXT_DOUBLE_TAP_MS &&
-      Math.hypot(client.x - previous.client.x, client.y - previous.client.y) <= 24) {
+      Math.hypot(client.x - previous.client.x, client.y - previous.client.y) <= 24) return true;
+    return { box, client, time: now };
+  };
+
+  const handleTextBoxTap = (box: HTMLElement, client: Point, pressedAt: number) => {
+    if (!getEditor()?.contains(box)) return;
+    const tap = registerTextTap(box, client, pressedAt);
+    if (tap === null) return;
+    if (tap === true) {
       editAtTap(box, client);
       return;
     }
@@ -2425,7 +2435,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     setSelectedArrowId(null);
     setSelection([]);
     setSelectedTextBox(box);
-    lastTextTap.current = { box, client, time: now };
+    lastTextTap.current = tap;
   };
 
   const handleTouchDown = (e: React.PointerEvent, point: Point, client: Point, target: Element) => {
@@ -2451,7 +2461,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       return;
     }
     setSelectedTextBox(null);
-    lastTextTap.current = null;
+    if (hit || editingBox) lastTextTap.current = null;
     if (hit && !editing) {
       if (isSelectedObject(hit)) {
         beginObjectMove(e, hit);
@@ -2494,9 +2504,15 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         if (hit) {
           setInsertionPoint(null);
         } else {
+          const tap = registerTextTap(null, client, pressedAt);
+          if (tap === true && textEditor?.current && selectedToolRef.current !== 'select') {
+            insertTextBoxAt(point);
+            return;
+          }
           setSelectedArrowId(null);
           setSelection([]);
           setInsertionPoint(point);
+          if (tap && tap !== true) lastTextTap.current = tap;
         }
       },
     };
@@ -2508,6 +2524,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    canvasPointerType.current = e.pointerType;
     const pen = e.pointerType === 'pen';
     if (e.button !== 0 || (!pen && isPinchingRef.current) || transformDragRef.current || selectionPointerRef.current !== null) return;
     if (pen && !spenTipDownRef.current) return;
@@ -2607,6 +2624,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const tap = touchTap.current;
       if (tap?.pointer === e.pointerId && Math.hypot(e.clientX - tap.client.x, e.clientY - tap.client.y) >= SELECTION_TAP_SLOP) {
         clearTouchTap();
+        lastTextTap.current = null;
       }
       return;
     }
@@ -2762,12 +2780,18 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   const handleDoubleClick = (e: React.MouseEvent) => {
     const target = e.target as Element;
-    if (isInkUiTarget(target) || target.closest('[contenteditable="true"], a[href]')) return;
+    if (canvasPointerType.current === 'touch' || arrowModeRef.current ||
+      isInkUiTarget(target) || target.closest('[contenteditable="true"], a[href]')) return;
     const client = { x: e.clientX, y: e.clientY };
-    const hit = pickObjects(getPagePoint(client.x, client.y), client, 0).find(({ box }) => box);
+    const point = getPagePoint(client.x, client.y);
+    const hits = pickObjects(point, client, 0);
+    const hit = hits.find(({ box }) => box);
     if (hit?.box) {
       e.preventDefault();
       editSelectedText(hit.box, hit.cell ?? null);
+    } else if (hits.length === 0 && textEditor?.current && selectedToolRef.current !== 'select') {
+      e.preventDefault();
+      insertTextBoxAt(point);
     }
   };
 
