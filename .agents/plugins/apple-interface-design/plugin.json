@@ -1,0 +1,7 @@
+{
+  "name": "apple-interface-design",
+  "displayName": "Apple Interface Design (iPad & iPhone PWA)",
+  "version": "1.0.0",
+  "description": "Apple HIG rules, native-feeling iPad/iPhone PWA UI design patterns, and a Phase 5 viewport/accessibility audit workflow for Aura Notes.",
+  "keywords": ["apple", "hig", "ipad", "iphone", "ios", "ipados", "pwa", "ui", "ux", "a11y", "tailwind"]
+}
