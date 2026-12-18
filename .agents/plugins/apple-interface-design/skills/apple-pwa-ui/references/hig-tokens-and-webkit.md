@@ -24,7 +24,7 @@ Reference companion to [apple-pwa-ui](../SKILL.md). Consult when styling compone
 - **Menus & sheets:** `rounded-2xl` / `rounded-[20px]` with `max-h` bounded by `--app-height` so menus never clip behind the keyboard or Home Indicator.
 
 ## 2. Materials, Vibrancy & Contrast
-- Always pair `-webkit-backdrop-filter` with `backdrop-filter`. (Several rules in `src/index.css`—such as lines 789, 886, 942, 973, 1024, 1063, 1078, and 1299—currently declare `backdrop-filter` without the `-webkit-` prefix; add the prefix whenever touching those blocks.)
+- Always pair `-webkit-backdrop-filter` with `backdrop-filter`. (All existing `backdrop-filter` declarations in `src/index.css` include `-webkit-backdrop-filter`; keep both when adding new frosted surfaces.)
 - Aura Notes offers an explicit frosted-glass toggle (`glass: boolean` in `TabletTools.tsx`) backed by `--frost` and solid `--tools`. Keep text/icon contrast `>= 4.5:1` in both solid and frosted modes, and respect `@media (prefers-reduced-transparency: reduce)`.
 - Do not stack heavy translucent layers over dark ink strokes without a sufficient alpha backing (`>= 0.72` light / `>= 0.78` dark) or ink bleeds distractingly behind tool labels.
 

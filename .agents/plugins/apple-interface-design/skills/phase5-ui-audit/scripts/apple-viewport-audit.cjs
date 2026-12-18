@@ -81,6 +81,9 @@ async function auditCurrentState(page) {
     const activeStates = [];
 
     for (const el of elements) {
+      if (el.closest('[inert], [hidden], [aria-hidden="true"]')) {
+        continue;
+      }
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
         continue;
@@ -264,6 +267,50 @@ async function main() {
           screenshotPath,
           ...audit,
         });
+
+        if (vpName === 'iphone-portrait' && theme === 'light' && edge === 'phone-bottom') {
+          const firstNote = page.locator('button.phone-note-open').first();
+          if (await firstNote.isVisible().catch(() => false)) {
+            await firstNote.tap();
+            await page.waitForTimeout(150);
+            const editorAudit = await auditCurrentState(page);
+            let editorShot = null;
+            if (options.screenshots) {
+              editorShot = path.join(options.out, `${options.label}-${vpName}-${theme}-phone-editor.png`);
+              await page.screenshot({ path: editorShot });
+            }
+            results.push({
+              viewportName: vpName,
+              theme,
+              edge: 'phone-editor',
+              screenshotPath: editorShot,
+              ...editorAudit,
+            });
+          }
+        }
+
+        if (vpName === 'ipad-portrait' && theme === 'light' && edge === 'left') {
+          const notesTrigger = page.getByRole('button', { name: 'Notes list', exact: true });
+          if (await notesTrigger.isVisible().catch(() => false)) {
+            await notesTrigger.tap();
+            await page.waitForTimeout(250);
+            const drawerAudit = await auditCurrentState(page);
+            let drawerShot = null;
+            if (options.screenshots) {
+              drawerShot = path.join(options.out, `${options.label}-${vpName}-${theme}-notes-drawer.png`);
+              await page.screenshot({ path: drawerShot });
+            }
+            results.push({
+              viewportName: vpName,
+              theme,
+              edge: 'notes-drawer',
+              screenshotPath: drawerShot,
+              ...drawerAudit,
+            });
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(250);
+          }
+        }
       }
 
       await page.close();

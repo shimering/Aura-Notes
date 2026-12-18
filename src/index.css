@@ -786,6 +786,7 @@ canvas.ink-canvas {
 .workspace-notes {
   border-color: var(--notes-ui-line);
   background: linear-gradient(155deg, var(--notes-ui-active), transparent 50%), var(--notes-ui-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
   padding-block-end: env(safe-area-inset-bottom, 0px);
 }
@@ -813,8 +814,8 @@ canvas.ink-canvas {
 @media (pointer: coarse) {
   .workspace-notes .notes-row-actions { opacity: 1; }
   .workspace-notes .notes-list-search input { font-size: 16px; }
-  .workspace-notes .notes-row-actions button { min-width: 36px; min-height: 44px; display: grid; place-items: center; }
-  .workspace-notes :is(.notes-create > button, .notes-list-shortcuts > button, .notes-list-actions summary) { min-height: 44px; }
+  .workspace-notes .notes-row-actions button { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+  .workspace-notes :is(.notes-create > button, .notes-list-shortcuts > button, .notes-list-actions summary, .notes-list-actions .ribbon-command) { min-height: 44px; }
   .workspace-notes .notes-list-actions summary { align-content: center; }
   .workspace-notes-toggle, .note-page-bar :is(button, select),
   .workspace-ribbon .ribbon-tabs button, .workspace-ribbon .ribbon-command,
@@ -883,6 +884,7 @@ canvas.ink-canvas {
   background: var(--notes-ui-glass);
   border-color: var(--notes-ui-edge);
   box-shadow: var(--notes-ui-shadow);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
 .phone-notes .notes-template-menu button { min-height: 44px; }
@@ -939,6 +941,7 @@ canvas.ink-canvas {
   background: var(--notes-ui-glass);
   border-color: var(--notes-ui-edge);
   box-shadow: 0 -4px 20px rgb(45 25 69 / 5%);
+  -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
 .phone-notes .notes-list-shortcuts > button {
@@ -970,6 +973,7 @@ canvas.ink-canvas {
   background: var(--notes-ui-glass);
   border-bottom: 1px solid var(--notes-ui-edge);
   box-shadow: 0 4px 16px rgb(36 20 52 / 9%);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
   backdrop-filter: blur(18px) saturate(125%);
 }
 .phone-editor-header input {
@@ -1021,6 +1025,7 @@ canvas.ink-canvas {
   border-radius: 24px;
   background: var(--notes-ui-glass);
   box-shadow: var(--notes-ui-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
   backdrop-filter: blur(24px) saturate(135%);
 }
 .phone-pages::backdrop { background: rgb(23 15 35 / 38%); }
@@ -1060,6 +1065,7 @@ canvas.ink-canvas {
   border: 1px solid var(--notes-ui-edge);
   background: var(--notes-ui-glass);
   box-shadow: var(--notes-ui-shadow);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
   backdrop-filter: blur(20px) saturate(130%);
   pointer-events: auto;
 }
@@ -1075,6 +1081,7 @@ canvas.ink-canvas {
   border-radius: 999px;
   overflow: hidden;
   background: rgb(249 246 255 / 48%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
   backdrop-filter: blur(12px) saturate(130%);
   transition: width 240ms cubic-bezier(.2, .75, .25, 1);
 }
@@ -1296,7 +1303,7 @@ canvas.ink-canvas {
 .tablet-format-options {
   position: absolute; inset: calc(100% + 6px) 12px auto; max-width: 640px; margin-inline: auto;
   border: 1px solid var(--ribbon-border); border-radius: 18px; padding: 8px;
-  background: var(--ribbon-panel); backdrop-filter: blur(30px); box-shadow: 0 14px 40px #19122b24;
+  background: var(--ribbon-panel); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); box-shadow: 0 14px 40px #19122b24;
 }
 .tablet-format-options .ribbon-home { display: grid; gap: 5px; padding: 0; }
 .tablet-format-options .ribbon-home .ribbon-group {
@@ -1351,7 +1358,7 @@ main:has([data-writing-edge]) {
 [data-writing-edge] .workspace-ribbon:has([data-edge]),
 [data-writing-edge] .ribbon-panel:has([data-edge]) { border: 0; background: transparent; height: auto; }
 .workspace-ribbon[data-tablet] .ribbon-panel > [data-edge] {
-  background: var(--tools); border-radius: 20px; box-shadow: var(--tool-shadow); backdrop-filter: none;
+  background: var(--tools); border-radius: 20px; box-shadow: var(--tool-shadow); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .workspace-ribbon[data-tablet] .ribbon-panel > [data-glass] {
   background: var(--frost); -webkit-backdrop-filter: blur(22px) saturate(155%); backdrop-filter: blur(22px) saturate(155%);

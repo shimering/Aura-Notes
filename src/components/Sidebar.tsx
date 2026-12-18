@@ -197,12 +197,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span>New note</span>
               </button>
               <button
+                type="button"
                 onClick={() => setIsTemplateMenuOpen((open) => !open)}
                 title="New note from template"
                 aria-label={isPhone ? 'Templates' : 'New note from template'}
                 aria-haspopup={isPhone ? undefined : 'menu'}
                 aria-expanded={isTemplateMenuOpen}
-                className="notes-template-trigger p-2 pr-2.5 rounded-r-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 border-l border-white/25"
+                className="notes-template-trigger min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 pr-2.5 rounded-r-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 border-l border-white/25"
               >
                 {isPhone ? 'Templates' : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
@@ -268,13 +269,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </summary>
             <div className="space-y-2 px-3 pb-3">
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="ribbon-command" aria-expanded={tagEditorNoteId === activeNote.id}
+                <button type="button" className="ribbon-command min-h-[44px]" aria-expanded={tagEditorNoteId === activeNote.id}
                   onMouseDown={(event) => event.stopPropagation()}
                   onClick={() => setTagEditorNoteId(tagEditorNoteId === activeNote.id ? undefined : activeNote.id)}>
-                  <Tag size={14} /> Tags
+                  <Tag size={14} aria-hidden="true" /> Tags
                 </button>
-                <button type="button" className="ribbon-command" onClick={() => onExport()}>
-                  <FileDown size={14} /> Export note
+                <button type="button" className="ribbon-command min-h-[44px]" onClick={() => onExport()}>
+                  <FileDown size={14} aria-hidden="true" /> Export note
                 </button>
               </div>
               {tagEditorNoteId === activeNote.id && (
@@ -304,10 +305,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {allTags.length > 0 && (
             <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto pb-1 no-scrollbar text-xs">
               <button
+                type="button"
+                aria-pressed={selectedTag === null}
                 onClick={() => setSelectedTag(null)}
-                className={`px-2.5 py-1 rounded-lg font-medium transition whitespace-nowrap ${
+                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-lg font-medium transition whitespace-nowrap ${
                   selectedTag === null
-                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
+                    ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
                     : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
                 }`}
               >
@@ -316,14 +319,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {allTags.map((tag) => (
                 <button
                   key={tag}
+                  type="button"
+                  aria-pressed={selectedTag === tag}
                   onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition whitespace-nowrap flex items-center gap-1 ${
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-lg font-medium transition whitespace-nowrap gap-1 ${
                     selectedTag === tag
-                      ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
+                      ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
                   }`}
                 >
-                  <Tag className="w-3 h-3" />
+                  <Tag className="w-3 h-3" aria-hidden="true" />
                   {tag}
                 </button>
               ))}
@@ -385,23 +390,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-medium text-sm text-ink-light dark:text-ink-dark truncate flex-1">
                       <button type="button" aria-current={isActive ? 'true' : undefined}
-                        className="truncate max-w-full text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
+                        className="min-h-[44px] inline-flex items-center truncate max-w-full text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
                         onClick={() => onSelectNote(note.id)}>{note.title || 'Untitled Note'}</button>
                     </h3>
                     <div className="notes-row-actions relative flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onTogglePin(note.id);
                         }}
                         title={note.pinned ? 'Unpin' : 'Pin to top'}
-                        className={`p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 ${
+                        aria-label={note.pinned ? 'Unpin' : 'Pin to top'}
+                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 ${
                           note.pinned ? 'text-amber-500' : 'text-ink-muted-light dark:text-ink-muted-dark'
                         }`}
                       >
-                        <Pin className="w-3.5 h-3.5 fill-current" />
+                        <Pin className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                       </button>
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (confirm(`Delete "${note.title}"?`)) {
@@ -409,9 +417,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }
                         }}
                         title="Delete note"
-                        className="p-1 rounded text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
+                        aria-label="Delete note"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
