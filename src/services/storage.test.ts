@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   getAllNotes,
@@ -8,6 +9,8 @@ import {
   setStorageNamespace,
   getPagePositions,
   savePagePositions,
+  getActiveNoteId,
+  setActiveNoteId,
   __resetStorageForTests,
   __seedLegacyNotesForTests
 } from './storage';
@@ -41,6 +44,28 @@ describe('Storage Service', () => {
     expect((await getPagePositions()).get('note')).toBe('page-2');
     setStorageNamespace('reader');
     expect((await getPagePositions()).get('note')).toBe('page-3');
+  });
+
+  it('persists active note id per namespace synchronously in localStorage', async () => {
+    await setActiveNoteId('device-note-1');
+    expect(window.localStorage.getItem('aura.activeNoteId.v1:anonymous')).toBe('device-note-1');
+    expect(await getActiveNoteId()).toBe('device-note-1');
+
+    setStorageNamespace('reader');
+    expect(await getActiveNoteId()).toBeUndefined();
+    await setActiveNoteId('reader-note-9');
+    expect(window.localStorage.getItem('aura.activeNoteId.v1:reader')).toBe('reader-note-9');
+
+    setStorageNamespace(null);
+    expect(await getActiveNoteId()).toBe('device-note-1');
+    setStorageNamespace('reader');
+    expect(await getActiveNoteId()).toBe('reader-note-9');
+  });
+
+  it('falls back to metadata store when localStorage has no active note id', async () => {
+    await setActiveNoteId('fallback-note');
+    window.localStorage.removeItem('aura.activeNoteId.v1:anonymous');
+    expect(await getActiveNoteId()).toBe('fallback-note');
   });
 
   it('saves and retrieves a note', async () => {

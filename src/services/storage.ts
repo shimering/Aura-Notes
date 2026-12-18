@@ -365,7 +365,21 @@ export async function savePagePositions(positions: Map<string, string>): Promise
   } catch { /* Navigation still works in memory when storage is unavailable. */ }
 }
 
+const ACTIVE_NOTE_LOCAL_PREFIX = 'aura.activeNoteId.v1:';
+
+function activeNoteLocalKey(): string {
+  return namespaceUserId
+    ? `${ACTIVE_NOTE_LOCAL_PREFIX}${namespaceUserId}`
+    : `${ACTIVE_NOTE_LOCAL_PREFIX}anonymous`;
+}
+
 export async function getActiveNoteId(): Promise<string | undefined> {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const cached = window.localStorage.getItem(activeNoteLocalKey());
+      if (cached) return cached;
+    }
+  } catch { /* Private browsing or disabled storage falls back to IndexedDB/memory. */ }
   try {
     return await readMeta<string>(ACTIVE_NOTE_ID_KEY);
   } catch {
@@ -374,6 +388,11 @@ export async function getActiveNoteId(): Promise<string | undefined> {
 }
 
 export async function setActiveNoteId(id: string): Promise<void> {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(activeNoteLocalKey(), id);
+    }
+  } catch { /* Private browsing or quota errors are non-fatal. */ }
   try {
     await writeMeta(ACTIVE_NOTE_ID_KEY, id);
   } catch (error) {
@@ -387,6 +406,16 @@ export async function setActiveNoteId(id: string): Promise<void> {
  */
 export async function __resetStorageForTests(): Promise<void> {
   setStorageNamespace(null);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(ACTIVE_NOTE_LOCAL_PREFIX)) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    }
+  } catch { /* Ignore storage access errors in tests. */ }
   if (hasIndexedDB()) {
     await clear(notesStore);
     await clear(metaStore);
