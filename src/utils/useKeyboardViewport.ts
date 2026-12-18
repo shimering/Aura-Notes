@@ -1,5 +1,26 @@
 import { useEffect, useState } from 'react';
 
+function getCaretRect(focused: HTMLElement): DOMRect | null {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !focused.contains(selection.anchorNode)) return null;
+  const range = selection.getRangeAt(0);
+  const direct = range.getBoundingClientRect();
+  if (direct.height > 0) return direct;
+  const firstClient = range.getClientRects()[0];
+  if (firstClient && firstClient.height > 0) return firstClient;
+  const { startContainer, startOffset } = range;
+  const candidates: (Node | null | undefined)[] = startContainer instanceof Element
+    ? [startContainer.childNodes[startOffset], startContainer.childNodes[startOffset - 1], startContainer]
+    : [startContainer.parentElement];
+  for (const node of candidates) {
+    if (node instanceof Element && focused.contains(node)) {
+      const rect = node.getBoundingClientRect();
+      if (rect.height > 0) return rect;
+    }
+  }
+  return null;
+}
+
 export function useKeyboardViewport() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
@@ -14,10 +35,21 @@ export function useKeyboardViewport() {
     let open = false;
     let viewportFrame = 0;
     let layoutFrame = 0;
+    let observedDesk: HTMLElement | null = null;
+    const deskObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (open) revealFocused();
+    });
+
+    const syncDeskObserver = (desk: HTMLElement | null) => {
+      if (!deskObserver || observedDesk === desk) return;
+      if (observedDesk) deskObserver.unobserve(observedDesk);
+      observedDesk = desk;
+      if (desk) deskObserver.observe(desk);
+    };
 
     const update = () => {
       const focused = document.activeElement;
-      const acceptsText = !!focused?.matches(
+      const acceptsText = (focused instanceof HTMLElement && focused.isContentEditable) || !!focused?.matches(
         '[contenteditable="true"], textarea, input:not([type]), input:is([type="text"], [type="email"], [type="search"], [type="password"], [type="number"], [type="tel"], [type="url"])',
       );
       if (width !== window.innerWidth) {
@@ -58,6 +90,7 @@ export function useKeyboardViewport() {
         delete root.dataset.keyboardOpen;
         root.style.removeProperty('--app-top');
         root.style.removeProperty('--app-bottom');
+        syncDeskObserver(null);
         if (touchWebKit) {
           cancelAnimationFrame(layoutFrame);
           layoutFrame = requestAnimationFrame(() => {
@@ -70,23 +103,35 @@ export function useKeyboardViewport() {
         open = next;
         setKeyboardOpen(next);
       }
-      if (next) revealCaret();
+      if (next) revealFocused();
     };
 
-    const revealCaret = () => {
+    const revealFocused = () => {
       const focused = document.activeElement;
-      if (!open || !(focused instanceof HTMLElement) || !focused.isContentEditable) return;
+      if (!open || !(focused instanceof HTMLElement) || !focused.isContentEditable) {
+        syncDeskObserver(null);
+        return;
+      }
       const desk = focused.closest<HTMLElement>('.note-desk');
+      syncDeskObserver(desk);
       if (!desk) return;
       cancelAnimationFrame(layoutFrame);
       layoutFrame = requestAnimationFrame(() => {
-        const selection = window.getSelection();
-        if (document.activeElement !== focused || !selection?.rangeCount || !focused.contains(selection.anchorNode)) return;
-        const caret = selection.getRangeAt(0).getBoundingClientRect();
-        if (!caret.height) return;
+        if (!open || document.activeElement !== focused) return;
         const bounds = desk.getBoundingClientRect();
-        if (caret.bottom > bounds.bottom - 12) desk.scrollTop += caret.bottom - bounds.bottom + 12;
-        else if (caret.top < bounds.top + 12) desk.scrollTop -= bounds.top + 12 - caret.top;
+        if (!bounds.height) return;
+        const box = focused.getBoundingClientRect();
+        const caret = getCaretRect(focused);
+        const topMargin = Math.min(16, Math.floor(bounds.height * 0.1));
+        const bottomMargin = Math.min(36, Math.floor(bounds.height * 0.2));
+        const available = bounds.height - topMargin - bottomMargin;
+        const target = box.height > 0 && (box.height <= available || !caret) ? box : caret;
+        if (!target || !target.height) return;
+        if (target.bottom > bounds.bottom - bottomMargin) {
+          desk.scrollTop += target.bottom - (bounds.bottom - bottomMargin);
+        } else if (target.top < bounds.top + topMargin) {
+          desk.scrollTop -= (bounds.top + topMargin) - target.top;
+        }
       });
     };
 
@@ -99,18 +144,20 @@ export function useKeyboardViewport() {
     viewport.addEventListener('resize', onViewportChange);
     viewport.addEventListener('scroll', onViewportChange);
     document.addEventListener('focusin', onViewportChange);
-    document.addEventListener('input', revealCaret);
-    document.addEventListener('selectionchange', revealCaret);
+    document.addEventListener('input', revealFocused);
+    document.addEventListener('selectionchange', revealFocused);
     update();
     return () => {
       cancelAnimationFrame(viewportFrame);
       cancelAnimationFrame(layoutFrame);
+      deskObserver?.disconnect();
+      observedDesk = null;
       window.removeEventListener('resize', onViewportChange);
       viewport.removeEventListener('resize', onViewportChange);
       viewport.removeEventListener('scroll', onViewportChange);
       document.removeEventListener('focusin', onViewportChange);
-      document.removeEventListener('input', revealCaret);
-      document.removeEventListener('selectionchange', revealCaret);
+      document.removeEventListener('input', revealFocused);
+      document.removeEventListener('selectionchange', revealFocused);
       delete root.dataset.keyboardOpen;
       root.style.removeProperty('--app-height');
       root.style.removeProperty('--app-top');

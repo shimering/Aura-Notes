@@ -1486,3 +1486,11 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   box-shadow: 0 2px 6px #37205540;
 }
 .text-scale-knob:active svg { background: #5128ae; scale: 1.12; }
+
+#root[data-keyboard-open="true"] .note-desk-inner {
+  padding-bottom: max(120px, calc(var(--app-height, 50dvh) * 0.45));
+}
+
+#root[data-keyboard-open="true"] main[data-tablet-focus] .note-desk-inner {
+  padding-bottom: max(120px, calc(var(--app-height, 50dvh) * 0.45)) !important;
+}
