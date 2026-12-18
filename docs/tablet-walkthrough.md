@@ -38,7 +38,7 @@ Write a stroke, lift the stylus and tap **Type** once with your finger. Enter a 
 
 Tap the box with a finger to select it. Drag anywhere inside the selected box to move it. Pull the purple side handle to rewrap the lines. Drag the round lower-right knob outward to enlarge the box and its text or inward to shrink them, preserving the line breaks.
 
-Hold a word for one second. Editing begins while your finger is still down. Tap inside the text to move the caret. Tap outside the box to finish. Use **Select** for other object actions.
+Double-tap a word to edit the text. Tap inside the text to move the caret. Tap outside the box to finish. Use **Select** for other object actions.
 
 #### Return to a page
 

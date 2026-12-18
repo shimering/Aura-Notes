@@ -200,7 +200,7 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(2);
 
   Object.defineProperties(edited, { offsetWidth: { value: 96 }, offsetHeight: { value: 35 } });
-  // A tap opens controls without starting text input. A hold edits before release.
+  // A single tap selects the box without starting text input.
   pointer('pointerdown', 45, 15);
   pointer('pointerup', 45, 15);
   expect(container.querySelector('.text-box-tools')).toBeNull();
@@ -213,14 +213,18 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   vi.useFakeTimers();
   try {
     pointer('pointerdown', 45, 15);
-    act(() => vi.advanceTimersByTime(999));
+    act(() => vi.advanceTimersByTime(1100));
     expect(edited.hasAttribute('contenteditable')).toBe(false);
-    act(() => vi.advanceTimersByTime(1));
-    expect(document.activeElement).toBe(edited);
     pointer('pointerup', 45, 15);
+    expect(edited.hasAttribute('contenteditable')).toBe(false);
   } finally {
     vi.useRealTimers();
   }
+  pointer('pointerdown', 45, 15);
+  pointer('pointerup', 45, 15);
+  expect(edited.hasAttribute('contenteditable')).toBe(false);
+  pointer('pointerdown', 45, 15);
+  pointer('pointerup', 45, 15);
   expect(document.activeElement).toBe(edited);
   // A tap on blank paper clears the selection and marks the insertion point.
   pointer('pointerdown');
@@ -254,15 +258,11 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   expect(container.querySelector('[data-ink-ui="selection"]')).toBeNull();
   act(() => inserted.remove());
 
-  // A hold still opens the remaining box after the other was removed.
-  vi.useFakeTimers();
-  try {
-    pointer('pointerdown', 45, 55);
-    act(() => vi.advanceTimersByTime(1000));
-    pointer('pointerup', 45, 55);
-  } finally {
-    vi.useRealTimers();
-  }
+  // A double tap still opens the remaining box after the other was removed.
+  pointer('pointerdown', 45, 55);
+  pointer('pointerup', 45, 55);
+  pointer('pointerdown', 45, 55);
+  pointer('pointerup', 45, 55);
   expect(inserted.isConnected).toBe(false);
   expect(document.activeElement).toBe(edited);
 
