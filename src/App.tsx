@@ -1171,6 +1171,8 @@ export default function App() {
               strokes={activePage.inkStrokes || []}
               onChangeStrokes={handleUpdateStrokes}
               onInkActivity={markInkActivity}
+              layerOrder={activePage.layerOrder}
+              onChangeLayerOrder={layerOrder => updateActivePage({ layerOrder })}
               arrows={activePage.arrows || []}
               onChangeArrows={handleUpdateArrows}
               onScribbleToText={() => setIsScribbleModalOpen(true)}
@@ -1233,7 +1235,7 @@ export default function App() {
           isOpen={isScribbleModalOpen}
           onClose={() => setIsScribbleModalOpen(false)}
           strokes={activePage.inkStrokes || []}
-          canvasElement={inkCanvasRef.current?.getCanvasElement() || null}
+          canvasElement={isScribbleModalOpen ? inkCanvasRef.current?.getCanvasElement() ?? null : null}
           onInsertText={handleInsertScribbleText}
         />
       )}

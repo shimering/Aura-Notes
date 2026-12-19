@@ -536,27 +536,3 @@ export function hitTestStroke(
   }
   return null;
 }
-
-/**
- * Re-stacks the selection in front of everything, or behind everything (and
- * behind the note's text, on the back ink layer).
- */
-export function reorderSelection(
-  strokes: Stroke[],
-  selectedIds: Set<string>,
-  direction: 'front' | 'back'
-): Stroke[] {
-  if (selectedIds.size === 0) return strokes;
-  const selected: Stroke[] = [];
-  const rest: Stroke[] = [];
-
-  for (const stroke of strokes) {
-    if (selectedIds.has(stroke.id)) {
-      selected.push({ ...stroke, layer: direction });
-    } else {
-      rest.push(stroke);
-    }
-  }
-
-  return direction === 'front' ? [...rest, ...selected] : [...selected, ...rest];
-}

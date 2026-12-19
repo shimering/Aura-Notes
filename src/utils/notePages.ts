@@ -1,7 +1,7 @@
 import type { Note, NotePage, NotePageData } from '../types/note';
 
-function pageData({ content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, recognizedText }: NotePageData): NotePageData {
-  return { content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, recognizedText };
+function pageData({ content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText }: NotePageData): NotePageData {
+  return { content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText };
 }
 
 export function notePages(note: Note): NotePage[] {

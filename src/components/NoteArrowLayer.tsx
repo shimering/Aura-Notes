@@ -8,6 +8,8 @@ import {
 
 interface NoteArrowLayerProps {
   arrows: NoteArrow[];
+  layers?: ReadonlyMap<string, number>;
+  isCovered?: (id: string, client: Point) => boolean;
   targets: ArrowTarget[];
   /** Arrow being dragged out from the Insert tab, drawn but not yet saved. */
   draft?: NoteArrow | null;
@@ -44,7 +46,7 @@ const ARROW_SELECT_HOLD_MS = 1000;
  */
 export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
   arrows, targets, draft, selectedId, pageWidth, pageHeight, zoom, toPage, snap,
-  onSelect, onChange, onObjectsChanged, onDragChange,
+  onSelect, onChange, onObjectsChanged, onDragChange, layers, isCovered,
 }) => {
   const [live, setLive] = useState<NoteArrow | null>(null);
   const dragRef = useRef<{ mode: DragMode; base: NoteArrow; start: Point } | null>(null);
@@ -97,6 +99,7 @@ export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
 
   const beginDrag = (event: React.PointerEvent, arrow: NoteArrow, mode: DragMode) => {
     if (event.button !== 0) return;
+    if (mode === 'move' && isCovered?.(arrow.id, { x: event.clientX, y: event.clientY })) return;
     event.preventDefault();
     event.stopPropagation();
     // A plain touch leaves an unselected arrow alone; holding selects it.
@@ -168,21 +171,21 @@ export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
 
   return (
     <>
-      <svg
-        className="absolute left-0 top-0 z-[35]"
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
-        shapeRendering="geometricPrecision"
-        style={{ pointerEvents: 'none', overflow: 'visible' }}
-        aria-label="Arrows"
-        role="group"
-      >
-        {visible.map((arrow) => {
-          const geometry = arrowGeometry(arrow, targets);
-          return (
-            <g key={arrow.id} data-note-arrow={arrow.id}>
+      {visible.map((arrow) => {
+        const geometry = arrowGeometry(arrow, targets);
+        return (
+          <svg key={arrow.id}
+            className="absolute left-0 top-0 z-[35]"
+            width={width}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            preserveAspectRatio="none"
+            shapeRendering="geometricPrecision"
+            style={{ zIndex: layers?.get('arrow:' + arrow.id), pointerEvents: 'none', overflow: 'visible' }}
+            aria-label="Arrows"
+            role="group"
+          >
+            <g data-note-arrow={arrow.id}>
               <path
                 d={arrowPath(arrow, geometry)}
                 fill="none"
@@ -204,9 +207,9 @@ export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
                 />
               )}
             </g>
-          );
-        })}
-      </svg>
+          </svg>
+        );
+      })}
 
       {selected && selectedGeometry && !draft && (
         <div className="absolute inset-0 z-[36] pointer-events-none" data-ink-ui="arrow-selection">

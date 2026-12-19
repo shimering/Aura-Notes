@@ -54,6 +54,8 @@ function isPageData(value: Record<string, unknown>): value is Record<string, unk
     && (value.textLayout === undefined || (isRecord(value.textLayout)
       && [value.textLayout.x, value.textLayout.y, value.textLayout.rotation].every(isFiniteNumber)
       && isFiniteNumber(value.textLayout.scale) && value.textLayout.scale > 0))
+    && (value.layerOrder === undefined || (Array.isArray(value.layerOrder)
+      && value.layerOrder.every(key => typeof key === 'string')))
     && (value.arrows === undefined || (Array.isArray(value.arrows) && value.arrows.every(isArrow)));
 }
 

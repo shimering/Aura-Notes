@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMe
 import { flushSync } from 'react-dom';
 import { Stroke, StrokePoint, PenTool, InkBackground, EraserMode, SelectMode, TextBlockLayout, PageLayout, NoteArrow, ArrowKind } from '../types/note';
 import { renderStroke, renderStrokeSegments, eraseStrokesNearPoint, eraseStrokesPartial } from '../utils/inkSmoothing';
+import { elementRank, inkRank, layerRanks, paintOrderedInk, stepLayers, type LayerItem } from '../utils/pageLayers';
 import { InkHistory } from '../utils/inkHistory';
 import { isLightInk } from '../utils/inkBackground';
 import {
@@ -19,7 +20,6 @@ import {
   marqueeSelectsTextBlock,
   Point,
   pointInBounds,
-  reorderSelection,
   selectStrokeIds,
   transformTextBlockPoint,
   transformBounds,
@@ -118,6 +118,8 @@ interface InkCanvasProps {
   /** Placement inherited from notes created before independent objects. */
   textLayout?: TextBlockLayout;
   /** Map-chart arrows drawn over this page's objects. */
+  layerOrder?: string[];
+  onChangeLayerOrder?: (order: string[]) => void;
   arrows?: NoteArrow[];
   onChangeArrows?: (arrows: NoteArrow[]) => void;
   defaultTool?: PenTool;
@@ -200,6 +202,7 @@ const SNAP_DISTANCE = 10;
 
 type ObjectHit = {
   key: string | HTMLElement;
+  depth?: number;
   ids: string[];
   bounds: Bounds;
   box?: HTMLElement;
@@ -286,6 +289,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   pageLayout = 'portrait',
   onChangePageLayout,
   textLayout,
+  layerOrder, onChangeLayerOrder,
   arrows = [],
   onChangeArrows,
   defaultTool = 'fountain',
@@ -300,6 +304,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 }, ref) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Ink assigned to the note's back layer is painted on this canvas, behind the text.
+  const layers = useMemo(() => layerRanks(layerOrder), [layerOrder]);
+  const orderedInkRef = useRef<HTMLDivElement>(null);
   const backCanvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -456,6 +462,17 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const controlledTextBox = editingBox?.matches('[contenteditable="true"]') && getEditor()?.contains(editingBox) &&
     !editingBox.matches(tableBoxSelector) ? editingBox :
       !editingBox && selectedTextBox && getEditor()?.contains(selectedTextBox) ? selectedTextBox : null;
+
+  useLayoutEffect(() => {
+    const editor = getEditor();
+    if (!editor) return;
+    for (const child of editor.children) {
+      if (!(child instanceof HTMLElement) || !child.dataset.noteId) continue;
+      const z = layers.get('object:' + child.dataset.noteId);
+      const value = z === undefined ? '' : String(z);
+      if (child.style.zIndex !== value) child.style.zIndex = value;
+    }
+  }, [getEditor, layers, textLayer, noteId]);
 
   const getTextBoxes = useCallback(() => Array.from(
     getEditor()?.querySelectorAll<HTMLElement>(`:scope > ${boxSelector}`) ?? [],
@@ -867,18 +884,30 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     control.click();
   }, []);
 
+  // OCR needs ink from every depth, without the interleaved pictures and text.
+  const inkSnapshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !layers.size) return canvas;
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext('2d');
+    if (ctx) for (const stroke of strokesRef.current) renderStroke(ctx, displayStroke(stroke), renderScaleRef.current || 1);
+    return copy;
+  };
+
   // Expose methods for OCR engine
   useImperativeHandle(ref, () => ({
-    getCanvasElement: () => canvasRef.current,
+    getCanvasElement: inkSnapshot,
     exportImageData: () => {
-      const canvas = canvasRef.current;
+      const canvas = inkSnapshot();
       if (!canvas) return null;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       return ctx.getImageData(0, 0, canvas.width, canvas.height);
     },
     exportDataUrl: () => {
-      const canvas = canvasRef.current;
+      const canvas = inkSnapshot();
       return canvas ? canvas.toDataURL('image/png') : '';
     },
     undo: () => handleUndo(),
@@ -936,7 +965,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       nextSegment.current, finish);
   }, [displayStroke]);
 
-  // Rebuild both layers only when the existing ink or page geometry changes.
+  // Rebuild the ink layers only when existing ink or page geometry changes.
   const redraw = useCallback(() => {
     cancelInkFrame();
     nextSegment.current = 0;
@@ -954,7 +983,12 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
 
     const visibleStrokes = previewStrokesRef.current ?? strokesRef.current;
+    const ordered: Stroke[] = [];
     for (const stroke of visibleStrokes) {
+      if (layers.size && inkRank(stroke, layers) < -20) {
+        ordered.push(stroke);
+        continue;
+      }
       if ((stroke.layer ?? 'front') === 'back' && backCtx) {
         renderStroke(backCtx, displayStroke(stroke), scale);
       } else {
@@ -962,8 +996,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
     }
 
+    if (orderedInkRef.current && (ordered.length || orderedInkRef.current.childElementCount)) {
+      paintOrderedInk(orderedInkRef.current, ordered, layers, scale, displayStroke);
+    }
     paintInk(false);
-  }, [cancelInkFrame, paintInk, displayStroke]);
+  }, [cancelInkFrame, paintInk, displayStroke, layers]);
 
   /**
    * Atomically commits a stroke change: records an undo snapshot, updates the
@@ -1826,24 +1863,30 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     commitStrokes(strokesRef.current.map((stroke) => ids.has(stroke.id) ? { ...stroke, ...change } : stroke));
   };
 
-  const orderSelection = (layer: 'front' | 'back') => {
-    const editor = getEditor();
-    const pictures = new Set(selectedPicturesRef.current);
-    if (editor && pictures.size) {
-      // Move free pictures in document order to break ties within a layer.
-      // Wrapped images must keep their position in the text flow.
-      const free = [];
-      for (const image of editor.querySelectorAll('img')) {
-        if (!pictures.has(image)) continue;
-        image.dataset.pictureLayer = layer;
-        if (image.parentElement === editor && image.dataset.pictureWrap === 'free') free.push(image);
-      }
-      if (layer === 'front') editor.append(...free);
-      else editor.prepend(...free);
-      textEditor?.current?.savePageObjects();
+  const orderSelection = (direction: 'front' | 'back') => {
+    const items: LayerItem[] = [];
+    const selected = new Set<HTMLElement>(selectedArrowId ? [] : [...selectedPicturesRef.current, ...selectedBoxesRef.current]);
+    const ids = new Set(selectedArrowId ? [] : selectedIdsRef.current);
+    for (const child of getEditor()?.children ?? []) {
+      if (!(child instanceof HTMLElement) || !(child instanceof HTMLImageElement || child.matches(boxSelector))) continue;
+      items.push({ keys: ['object:' + ensureArrowObjectId(child)], selected: selected.has(child),
+        rank: elementRank(child, layers) });
     }
-    const ids = new Set(selectedIdsRef.current);
-    if (ids.size) commitStrokes(reorderSelection(strokesRef.current, ids, layer));
+    for (const group of inkObjects(strokesRef.current).values()) {
+      items.push({ keys: group.map(stroke => 'ink:' + stroke.id), selected: group.some(stroke => ids.has(stroke.id)),
+        rank: inkRank(group[0], layers) });
+    }
+    for (const arrow of arrowsRef.current) {
+      const key = 'arrow:' + arrow.id;
+      items.push({ keys: [key], selected: arrow.id === selectedArrowId, rank: layers.get(key) ?? 35 });
+    }
+    const next = stepLayers(items, direction);
+    if (!next) return;
+    if (arrowObjectIds.current.size) {
+      textEditor?.current?.savePageObjects();
+      arrowObjectIds.current.clear();
+    }
+    onChangeLayerOrder?.(next);
   };
   const bringSelectionToFront = () => orderSelection('front');
   const sendSelectionToBack = () => orderSelection('back');
@@ -2225,6 +2268,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     box.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
 
+  const hitRank = (hit: ObjectHit) => {
+    if (hit.key instanceof HTMLElement) return elementRank(hit.key, layers);
+    return hit.depth ?? 0;
+  };
+
   const pickObjects = (point: Point, client: Point, tolerance: number): ObjectHit[] => {
     const strokes = strokesRef.current;
     const drawings = inkObjects(strokes);
@@ -2241,7 +2289,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         const bounds = getStrokesBounds(group);
         if (!bounds) continue;
         seen.add(key);
-        hits.push({ key, ids: group.map(({ id }) => id), bounds });
+        hits.push({ key, depth: inkRank(group[0], layers), ids: group.map(({ id }) => id), bounds });
       }
     };
     pickInk(false);
@@ -2269,9 +2317,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
     pickInk(true);
     // Preserve reverse document order for ties, matching CSS paint order.
-    const rank = ({ picture }: ObjectHit) =>
-      picture?.dataset.pictureLayer === 'front' ? 1 : picture?.dataset.pictureLayer === 'back' ? -1 : 0;
-    return (hits.length ? hits : nearby).sort((a, b) => rank(b) - rank(a));
+    return (hits.length ? hits : nearby).sort((a, b) => hitRank(b) - hitRank(a));
   };
 
   const isSelectedObject = ({ box, picture, ids }: ObjectHit) =>
@@ -3128,6 +3174,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     onChangeArrows?.(next);
   };
   // An arrow's tools live in the ribbon, away from its curve handle.
+  const layerButtons = <>
+    {ribbonButton('Move forward one layer', BringToFront, bringSelectionToFront)}
+    {ribbonButton('Move backward one layer', SendToBack, sendSelectionToBack)}
+  </>;
   const arrowTools: RibbonSelection | undefined = selectedArrow ? {
     tab: 'Arrow Tools', target: selectedArrow.id, tools: <div className="ribbon-selection-tools">
       <button type="button" className="ribbon-command" aria-pressed={selectedArrow.kind === 'straight'}
@@ -3151,6 +3201,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
           key={selectedArrow.id} defaultValue={Math.round(selectedArrow.width)} required /></label>
         <button type="submit" className="ribbon-command">Apply arrow width</button>
       </form>
+      {layerButtons}
       {ribbonButton('Delete arrow', Trash2, () => {
         onChangeArrows?.(arrowsRef.current.filter((arrow) => arrow.id !== selectedArrow.id));
         setSelectedArrowId(null);
@@ -3163,6 +3214,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         tab: 'Table Tools', target: tableBox, tools: <div className="ribbon-context-tools">
           {tableTools}
           {selectedBoxes.length === 1 && <div className="ribbon-selection-tools">
+            {layerButtons}
             {ribbonButton('Edit table', Pencil, () => editSelectedText())}
             {ribbonButton('Delete table', Trash2, deleteSelection)}
           </div>}
@@ -3215,10 +3267,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             {selectedDrawings.size > 1 && <button type="button" className="ribbon-command" onClick={() => changeInkGroup(false)}>Group ink</button>}
             {hasGroupedInk && <button type="button" className="ribbon-command" onClick={() => changeInkGroup(true)}>Ungroup ink</button>}
           </>}
-          {(selectedIds.length > 0 || selectedPictures.length > 0) && <>
-            {ribbonButton('Bring to front', BringToFront, bringSelectionToFront)}
-            {ribbonButton('Send to back', SendToBack, sendSelectionToBack)}
-          </>}
+          {layerButtons}
           {ribbonButton('Delete selection', Trash2, deleteSelection)}
         </div>,
       } : undefined;
@@ -3408,16 +3457,21 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                     ...(pageColor ? { '--page-color': pageColor } as React.CSSProperties : {})
                   }}
                 >
+                  <div ref={orderedInkRef} className="contents pointer-events-none" aria-hidden="true" />
                   <canvas
                     ref={backCanvasRef}
                     aria-hidden="true"
                     className="absolute inset-0 -z-10 block pointer-events-none"
                   />
 
-                  {/* Typed text lives between the back and front ink layers. Its
-                      saved layout moves / scales / rotates the whole block. */}
+                  {/* Existing notes retain their default depth until the first layer move. */}
                   {(arrows.length > 0 || arrowDraft) && <NoteArrowLayer
                     arrows={arrows}
+                    layers={layers}
+                    isCovered={(id, client) => {
+                      const hit = pickObjects(getPagePoint(client.x, client.y), client, 0)[0];
+                      return !!hit && hitRank(hit) > (layers.get('arrow:' + id) ?? 35);
+                    }}
                     targets={arrowTargets}
                     draft={arrowDraft}
                     selectedId={selectedArrowId}
@@ -3458,15 +3512,6 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                       {arrowMode === 'curved' ? <Spline className="h-3.5 w-3.5 text-violet-600" /> : <MoveRight className="h-3.5 w-3.5 text-violet-600" />}
                       Drag from one element to another — ends snap to boxes, tables and pictures · Esc to cancel
                     </div>
-                  )}
-
-                  {insertionPoint && (
-                    <span aria-hidden="true" className="note-insertion-point pointer-events-none absolute z-40"
-                      style={{
-                        left: insertionPoint.x,
-                        top: insertionPoint.y,
-                        transform: `scale(${1 / zoom})`,
-                      }} />
                   )}
 
                   {marquee && (

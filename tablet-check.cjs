@@ -132,40 +132,60 @@ async function checkDrawingMenus(page, button, width, height) {
 }
 
 async function checkPictureLayers(page) {
-  await page.locator('.note-paper').evaluate(async paper => {
-    const rect = paper.getBoundingClientRect();
-    const canvas = document.createElement('canvas');
-    canvas.width = 180;
-    canvas.height = 110;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'purple';
-    ctx.fillRect(0, 0, 180, 110);
-    const dataTransfer = new DataTransfer();
-    const blob = await new Promise(resolve => canvas.toBlob(resolve));
-    dataTransfer.items.add(new File([blob], 'test.png', { type: 'image/png' }));
-    paper.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer,
-      clientX: rect.left + 160, clientY: rect.top + 190 }));
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Notes list').tap();
+  await button('Create new note').tap();
+  await page.getByRole('tab', { name: 'Draw', exact: true }).tap();
+  const paper = page.locator('.note-paper');
+  const rect = await paper.boundingBox();
+  await page.touchscreen.tap(rect.x + 220, rect.y + 250);
+  assert.equal(await page.locator('.note-insertion-point').count(), 0);
+  const cdp = await page.context().newCDPSession(page);
+  for (const [type, dx] of [['mousePressed', 165], ['mouseMoved', 200], ['mouseReleased', 230]]) {
+    await cdp.send('Input.dispatchMouseEvent', { type, x: rect.x + dx, y: rect.y + 210,
+      pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, force: 0.6 });
+  }
+  const images = page.locator('[data-note-editor] img');
+  for (let i = 0; i < 3; i++) {
+    await page.locator('.note-paper').evaluate(async (paper, index) => {
+      const rect = paper.getBoundingClientRect();
+      const canvas = document.createElement('canvas');
+      canvas.width = 180;
+      canvas.height = 110;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = ['purple', 'red', 'blue'][index];
+      ctx.fillRect(0, 0, 180, 110);
+      const dataTransfer = new DataTransfer();
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      dataTransfer.items.add(new File([blob], 'test.png', { type: 'image/png' }));
+      paper.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer,
+        clientX: rect.left + 160, clientY: rect.top + 190 }));
+    }, i);
+    await images.nth(i).waitFor();
+  }
+  const stack = () => images.evaluateAll(pictures => {
+    const canvas = document.querySelector('.note-paper .contents canvas');
+    const objects = [...pictures, canvas];
+    const rect = pictures[0].getBoundingClientRect();
+    for (const el of objects) el.style.pointerEvents = 'auto';
+    const hits = document.elementsFromPoint(rect.x + 20, rect.y + 20);
+    for (const el of objects) el.style.pointerEvents = '';
+    return hits.filter(el => objects.includes(el)).map(el => objects.indexOf(el)).join('');
   });
-  const image = page.locator('[data-note-editor] img').first();
-  await image.waitFor();
-  for (const [label, layer] of [['Send to back', 'back'], ['Bring to front', 'front']]) {
-    const action = page.locator('[data-ink-ui="selection"]:not([data-ink-hover])').getByRole('button', { name: label });
-    await action.tap();
-    assert.equal(await image.getAttribute('data-picture-layer'), layer);
-    const inFront = await image.evaluate(img => {
-      const canvas = document.querySelector('.ink-canvas');
-      const rect = img.getBoundingClientRect();
-      img.style.pointerEvents = canvas.style.pointerEvents = 'auto';
-      const stack = document.elementsFromPoint(rect.x + 20, rect.y + 20);
-      img.style.pointerEvents = canvas.style.pointerEvents = '';
-      if (!stack.includes(img) || !stack.includes(canvas)) throw Error('Missing image or ink at overlap');
-      return stack.indexOf(img) < stack.indexOf(canvas);
-    });
-    assert.equal(inFront, layer === 'front');
+  const actions = page.locator('[data-ink-ui="selection"]:not([data-ink-hover])');
+  for (const [direction, expected] of [
+    ['backward', '3120'], ['backward', '3102'], ['backward', '3102'],
+    ['forward', '3120'], ['forward', '3210'], ['forward', '2310'], ['forward', '2310'],
+  ]) {
+    await actions.getByRole('button', { name: 'Move ' + direction + ' one layer' }).tap();
+    await page.locator('.note-paper .contents canvas').waitFor();
+    assert.equal(await stack(), expected);
   }
   await page.waitForTimeout(400);
   await page.reload();
-  await page.locator('[data-note-editor] img[data-picture-layer="front"]').waitFor();
+  await images.nth(2).waitFor();
+  await page.locator('.note-paper .contents canvas').waitFor();
+  assert.equal(await stack(), '2310');
 }
 
 async function check(browser, width, height) {

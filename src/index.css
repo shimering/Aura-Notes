@@ -260,29 +260,6 @@ canvas.ink-canvas {
 
 .note-paper [contenteditable="true"] { -webkit-touch-callout: default; }
 
-.note-insertion-point {
-  width: 2px;
-  height: 18px;
-  background: #7c3aed;
-  border-radius: 1px;
-  transform-origin: top left;
-}
-
-.note-insertion-point::before,
-.note-insertion-point::after {
-  content: '';
-  position: absolute;
-  left: -3px;
-  width: 8px;
-  height: 2px;
-  background: inherit;
-  border-radius: inherit;
-}
-
-.note-insertion-point::before { top: 0; }
-.note-insertion-point::after { bottom: 0; }
-.dark .note-insertion-point { background: #c4b5fd; }
-
 .canvas-paste-target {
   min-height: 40px;
   -webkit-touch-callout: default;
@@ -1294,7 +1271,7 @@ canvas.ink-canvas {
 .editable-note-content img[data-picture-wrap="left"] { float: left; margin: 0 .75em .4em 0; }
 .editable-note-content img[data-picture-wrap="right"] { float: right; margin: 0 0 .4em .75em; }
 /* Keep free images movable across ink and arrows, below selection handles. */
-.note-paper img[data-picture-layer] { position: relative; }
+.note-paper img[data-note-id], .note-paper img[data-picture-layer] { position: relative; }
 .note-paper img[data-picture-layer="front"] { z-index: 37; }
 .note-paper img[data-picture-layer="back"] { z-index: -11; }
 .editable-note-content img[data-picture-wrap="free"] { position: absolute; max-width: none; }

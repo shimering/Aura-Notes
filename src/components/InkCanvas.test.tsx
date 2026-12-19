@@ -131,13 +131,13 @@ it('scrolls a blank swipe and only sets the insertion point on a tap', () => {
   expect(container.querySelector('.note-insertion-point')).toBeNull();
   pointer(canvas, 'pointerdown', 140, 140);
   pointer(canvas, 'pointerup', 140, 140);
-  expect(container.querySelector<HTMLElement>('.note-insertion-point')?.style.left).toBe('140px');
+  expect(container.querySelector('.note-insertion-point')).toBeNull();
   expect(onChangeStrokes).not.toHaveBeenCalled();
 
   chooseTool('Select', 'Text');
   pointer(canvas, 'pointerdown', 160, 170);
   pointer(canvas, 'pointerup', 160, 170);
-  expect(container.querySelector<HTMLElement>('.note-insertion-point')?.style.left).toBe('160px');
+  expect(container.querySelector('.note-insertion-point')).toBeNull();
 });
 
 it('dismisses the quick palette by tapping outside, closing it, or choosing a tool', () => {
@@ -239,7 +239,7 @@ it('opens Insert and places a new box only when requested at the marked canvas c
   pointer('pointerup', 162, 81);
   expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(2);
   expect(container.querySelector('[contenteditable="true"]')).toBeNull();
-  expect(container.querySelector<HTMLElement>('.note-insertion-point')?.style.top).toBe('81px');
+  expect(container.querySelector('.note-insertion-point')).toBeNull();
   clickTextBox();
   const inserted = document.activeElement as HTMLElement;
   expect(inserted.dataset.notePositioned).toBe('true');
@@ -379,7 +379,7 @@ it.each([
     const canvas = container.querySelector('.ink-canvas')!;
     pointer(canvas, 'pointerdown', 132, 81, 'mouse', 1);
     pointer(canvas, 'pointerup', 132, 81, 'mouse');
-    expect(container.querySelector('.note-insertion-point')).not.toBeNull();
+    expect(container.querySelector('.note-insertion-point')).toBeNull();
     expect(container.querySelector('[contenteditable="true"]')).toBeNull();
   }
   if (kind === 'Table') {
@@ -691,7 +691,7 @@ it('starts mobile tools collapsed and closes them on a canvas touch', () => {
   expect(tools.hasAttribute('inert')).toBe(true);
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(container.querySelector('.phone-insert-panel')).toBeNull();
-  expect(container.querySelector('.note-insertion-point')).not.toBeNull();
+  expect(container.querySelector('.note-insertion-point')).toBeNull();
 
   act(() => toggle.click());
   act(() => toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));

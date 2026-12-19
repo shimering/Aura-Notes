@@ -101,6 +101,8 @@ export interface NotePageData {
   pageLayout?: PageLayout;
   /** Legacy placement of the HTML layer, inherited by individual page objects. */
   textLayout?: TextBlockLayout;
+  /** Object keys in paint order, from back to front. */
+  layerOrder?: string[];
   /** Map-chart arrows drawn over the text objects. */
   arrows?: NoteArrow[];
   recognizedText?: string; // OCR'd handwriting, included in search
