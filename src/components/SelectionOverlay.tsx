@@ -21,6 +21,8 @@ interface SelectionOverlayProps {
   onGroup?: () => void;
   onUngroup?: () => void;
   onReplacePicture?: () => void;
+  onSavePicture?: () => void;
+  onSharePicture?: () => void;
   onInkColor?: (color: string) => void;
   onInkWidth?: (width: number) => void;
   inkColor?: string;
@@ -83,6 +85,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
   onGroup,
   onUngroup,
   onReplacePicture,
+  onSavePicture,
+  onSharePicture,
   onInkColor,
   onInkWidth,
   inkColor,
@@ -169,6 +173,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
         {onGroup && <button type="button" className="px-2 py-1" onClick={onGroup}>Group ink</button>}
         {onUngroup && <button type="button" className="px-2 py-1" onClick={onUngroup}>Ungroup ink</button>}
         {onReplacePicture && <button type="button" className="px-2 py-1" onClick={onReplacePicture}>Replace image</button>}
+        {onSavePicture && <button type="button" className="px-2 py-1" onClick={onSavePicture}>Save</button>}
+        {onSharePicture && <button type="button" className="px-2 py-1" onClick={onSharePicture}>Share</button>}
         {onInkColor && <input type="color" aria-label="Ink color" className="w-7 h-7"
           value={/^#[0-9a-f]{6}$/i.test(inkColor ?? '') ? inkColor : '#1e293b'}
           onChange={(event) => onInkColor(event.target.value)} />}

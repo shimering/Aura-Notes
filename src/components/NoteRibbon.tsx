@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import {
   AlignJustify, ArrowRight, ChevronDown, ChevronRight, ChevronUp, Circle, Ellipsis, FileText, Grid3x3, Image, Infinity as InfinityIcon,
-  Maximize2, Pencil, Plus, RectangleHorizontal, RectangleVertical, Spline, Square, Table2, Type, X, ZoomIn, ZoomOut,
+  Maximize2, Pencil, Plus, RectangleHorizontal, RectangleVertical, ScanLine, Spline, Square, Table2, Type, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import type { ArrowKind, InkBackground, PageLayout } from '../types/note';
 import { INK_BACKGROUNDS, PAGE_COLORS } from '../utils/inkBackground';
@@ -39,6 +39,7 @@ interface NoteRibbonProps {
   onInsertTextBox: () => void;
   onInsertTable: (rows: number, columns: number) => void;
   onInsertPicture: (file: File) => void;
+  onScanDocument?: () => void;
   /** Active arrow tool, if any: the next page drag draws that arrow. */
   arrowMode?: ArrowKind | null;
   onArrowMode: (kind: ArrowKind) => void;
@@ -60,7 +61,7 @@ interface NoteRibbonProps {
 
 export function NoteRibbon({
   editor, isPhone = false, isTablet = false, tabletTabs, enableText, onFocusText, onFinishText, onStartDrawing, onFitWidth, onZoom,
-  onInsertTextBox, onInsertTable, onInsertPicture, arrowMode, onArrowMode, textActive, drawRequest, drawingTools,
+  onInsertTextBox, onInsertTable, onInsertPicture, onScanDocument, arrowMode, onArrowMode, textActive, drawRequest, drawingTools,
   orientation, background, pageColor, onOrientationChange, onBackgroundChange, onPageColorChange,
   selection, keyboardOpen = false, textEditing = false, viewport,
 }: NoteRibbonProps) {
@@ -361,6 +362,15 @@ export function NoteRibbon({
                   onMouseDown={(event) => event.preventDefault()} onClick={() => pictureInput.current?.click()}>
                   <Image size={21} /> Picture
                 </button>
+                {onScanDocument && (
+                  <button type="button" className="ribbon-command ribbon-large-command"
+                    onMouseDown={(event) => event.preventDefault()} onClick={() => {
+                      closeInsert();
+                      onScanDocument();
+                    }}>
+                    <ScanLine size={21} /> Scan
+                  </button>
+                )}
                 <button type="button" className="ribbon-command ribbon-large-command"
                   onMouseDown={(event) => event.preventDefault()} onClick={() => pdfInput.current?.click()}>
                   <FileText size={21} /> PDF

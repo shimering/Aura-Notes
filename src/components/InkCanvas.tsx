@@ -42,6 +42,8 @@ import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
 import { useTabletTools } from './TabletTools';
 import { SPenQuickMenu } from './SPenQuickMenu';
+import { DocumentScannerModal } from './DocumentScannerModal';
+import { imageElementToFile, saveImageFile, shareImageFile } from '../utils/imageExport';
 import { NoteArrowLayer } from './NoteArrowLayer';
 import {
   ARROW_SNAP_DISTANCE,
@@ -69,6 +71,7 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   Download,
+  Share2,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -356,6 +359,34 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const [selectedPictures, setSelectedPictures] = useState<HTMLImageElement[]>([]);
   const selectedPicturesRef = useRef<HTMLImageElement[]>([]);
   const [pictureError, setPictureError] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const scannerTriggerRef = useRef<HTMLElement | null>(null);
+  const closeScanner = useCallback(() => {
+    setScannerOpen(false);
+    const trigger = scannerTriggerRef.current;
+    scannerTriggerRef.current = null;
+    if (trigger && typeof trigger.focus === 'function') {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  }, []);
+  const saveSelectedPicture = useCallback(async (image: HTMLImageElement) => {
+    setPictureError('');
+    try {
+      const file = await imageElementToFile(image);
+      saveImageFile(file);
+    } catch (error) {
+      setPictureError(error instanceof Error ? error.message : 'Could not save the image.');
+    }
+  }, []);
+  const shareSelectedPicture = useCallback(async (image: HTMLImageElement) => {
+    setPictureError('');
+    try {
+      const file = await imageElementToFile(image);
+      await shareImageFile(file, image.alt || 'Aura Notes image');
+    } catch (error) {
+      setPictureError(error instanceof Error ? error.message : 'Could not share the image.');
+    }
+  }, []);
   const selectionPointerRef = useRef<number | null>(null);
   const selectionStartClient = useRef<Point | null>(null);
   const selectionDragged = useRef(false);
@@ -3106,6 +3137,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         tools: <div className="ribbon-selection-tools">
           {tableTools}
           {picture && ribbonButton('Replace picture', Image, () => replacementInput.current?.click())}
+          {picture && ribbonButton('Save image', Download, () => void saveSelectedPicture(picture))}
+          {picture && ribbonButton('Share image', Share2, () => void shareSelectedPicture(picture))}
           {soleTextBox && ribbonButton('Edit text', Pencil, () => editSelectedText())}
           {soleTextBox && Array.from(soleTextBox.querySelectorAll<HTMLAnchorElement>('a[download]'), (link, index) =>
             <a className="ribbon-command" key={index} href={link.href} download={link.download}>
@@ -3245,6 +3278,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             onInsertPicture={(file) => {
               enableText();
               void placePictures([file], getInsertionPosition(), noteId, true);
+            }}
+            onScanDocument={() => {
+              scannerTriggerRef.current = document.activeElement as HTMLElement | null;
+              setScannerOpen(true);
             }}
             arrowMode={arrowMode}
             onArrowMode={toggleArrowMode}
@@ -3426,6 +3463,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                       onGroup={selectedDrawings.size > 1 ? () => changeInkGroup(false) : undefined}
                       onUngroup={hasGroupedInk ? () => changeInkGroup(true) : undefined}
                       onReplacePicture={!useRibbon && editActions && selectedPictures.length === 1 ? () => replacementInput.current?.click() : undefined}
+                      onSavePicture={!useRibbon && editActions && selectedPictures.length === 1 ? () => void saveSelectedPicture(selectedPictures[0]) : undefined}
+                      onSharePicture={!useRibbon && editActions && selectedPictures.length === 1 ? () => void shareSelectedPicture(selectedPictures[0]) : undefined}
                       onInkColor={!useRibbon && editActions && selectedIds.length ? (color) => updateSelectedInk({ color }) : undefined}
                       onInkWidth={!useRibbon && editActions && selectedIds.length ? (width) => updateSelectedInk({ width }) : undefined}
                       inkColor={selectedStroke?.color}
@@ -3677,6 +3716,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         }}
         eraserMode={eraserMode}
         onChangeEraserMode={setEraserMode}
+      />
+      <DocumentScannerModal
+        open={scannerOpen}
+        onClose={closeScanner}
+        onInsert={async (file) => {
+          enableText();
+          await placePictures([file], getInsertionPosition(), noteId, true);
+        }}
       />
     </div>
   );
