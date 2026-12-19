@@ -288,8 +288,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full accent-rose-500"
                 />
                 <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-1">
-                  Hold the side button for this long to switch to the eraser. Release it to return
-                  to your selected tool.
+                  While hovering, press and release the S Pen button to switch between pen and eraser.
+                  On tablets that support writing with the button held, hold for temporary erasing.
                 </p>
               </div>
 

@@ -3,17 +3,33 @@
 export function createSpenGesture({
   holdMs,
   onEraser,
-  onDoublePress
+  onDoublePress,
+  onHoverClick
 }: {
   holdMs: () => number;
   onEraser: (active: boolean) => void;
   onDoublePress: () => void;
+  onHoverClick?: () => void;
 }) {
   type Source = 'key' | 'barrel' | 'hover-primary';
-  let press: { source: Source; started: number; delay: number; armed: boolean } | null = null;
+  let press: { source: Source; started: number; delay: number; armed: boolean; touched: boolean } | null = null;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   let possibleReleaseAt: number | null = null;
+  // Samsung can suppress all tip events during a barrel hold. A short
+  // hover click toggles the tool after the double-click window, or just
+  // before the next contact so a quick stroke uses the correct tool.
+  let clickTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelClick = () => {
+    clearTimeout(clickTimer);
+    clickTimer = undefined;
+  };
+  const flushClick = () => {
+    if (clickTimer === undefined) return;
+    cancelClick();
+    lastClick = null;
+    onHoverClick?.();
+  };
   let lastClick: number | null = null;
   let tipDown = false;
   let lastTipLift = -Infinity;
@@ -30,10 +46,13 @@ export function createSpenGesture({
     cancelRelease();
     clearTimeout(holdTimer);
     if (!press) return;
-    const { armed, started, delay } = press;
+    const { armed, started, delay, source, touched } = press;
     press = null;
     sawContactBarrel = false;
     if (armed) onEraser(false);
+    // When Samsung hides tip contact throughout the hold, keep the
+    // chosen tool on release. Real contact retains temporary erasing.
+    if (allowClick && source === 'hover-primary' && !touched && armed) onHoverClick?.();
 
     if (!allowClick || armed || now - started >= delay) {
       lastClick = null;
@@ -42,6 +61,7 @@ export function createSpenGesture({
       onDoublePress();
     } else {
       lastClick = now;
+      if (source === 'hover-primary' && !touched && onHoverClick) clickTimer = setTimeout(flushClick, 450);
     }
   };
 
@@ -67,12 +87,14 @@ export function createSpenGesture({
       if (hadPossibleRelease) scheduleHold();
       return;
     }
+    cancelClick();
     const delay = holdMs();
-    press = { source, started: performance.now(), delay, armed: false };
+    press = { source, started: performance.now(), delay, armed: false, touched: tipDown };
     scheduleHold();
   };
 
   const reset = () => {
+    cancelClick();
     finish(false);
     tipDown = false;
     lastTipLift = -Infinity;
@@ -103,6 +125,8 @@ export function createSpenGesture({
     else if (pressure > 0 || (kind === 'down' && button === 0 && !barrel)) tipDown = true;
     else if (kind === 'move' && (!tipBit || button === 0)) tipDown = false;
 
+    if (tipDown && press) press.touched = true;
+    if (tipDown && !wasDown && !barrel) flushClick();
     if (tipDown || wasDown) hoverSamples = 0;
     if (wasDown && !tipDown) lastTipLift = performance.now();
 

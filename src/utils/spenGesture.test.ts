@@ -5,7 +5,8 @@ import { createSpenGesture } from './spenGesture';
 function recognizer() {
   const onEraser = vi.fn();
   const onDoublePress = vi.fn();
-  return Object.assign(createSpenGesture({ holdMs: () => 250, onEraser, onDoublePress }), { onEraser, onDoublePress });
+  const onHoverClick = vi.fn();
+  return Object.assign(createSpenGesture({ holdMs: () => 250, onEraser, onDoublePress, onHoverClick }), { onEraser, onDoublePress, onHoverClick });
 }
 
 const sample = (buttons: number, pressure: number, button = -1) => ({ buttons, pressure, button });
@@ -28,6 +29,58 @@ describe('S Pen side button gesture', () => {
     advance(300);
     expect(g.onEraser).not.toHaveBeenCalled();
     expect(g.onDoublePress).not.toHaveBeenCalled();
+  });
+
+  it('toggles once on a Samsung hover click, before the next tip contact', () => {
+    const g = recognizer();
+    for (const button of [0, -1]) {
+      g.pointer('move', sample(1, 0, button));
+      g.pointer('move', sample(1, 0, button));
+      advance(110);
+      g.pointer('move', sample(0, 0));
+      advance(500);
+    }
+    expect(g.onHoverClick).toHaveBeenCalledTimes(2);
+    g.pointer('move', sample(1, 0));
+    g.pointer('move', sample(1, 0));
+    advance(120);
+    g.pointer('move', sample(0, 0));
+    g.pointer('down', sample(1, 0.4, 0));
+    expect(g.onHoverClick).toHaveBeenCalledTimes(3);
+    advance(500);
+    expect(g.onHoverClick).toHaveBeenCalledTimes(3);
+  });
+
+  it('cancels a pending toggle on double click or reset', () => {
+    const g = recognizer();
+    for (const ms of [90, 90, 90]) {
+      g.pointer('move', sample(1, 0));
+      g.pointer('move', sample(1, 0));
+      advance(ms);
+      g.pointer('move', sample(0, 0));
+      advance(100);
+    }
+    g.reset();
+    advance(500);
+    expect(g.onDoublePress).toHaveBeenCalledTimes(1);
+    expect(g.onHoverClick).not.toHaveBeenCalled();
+  });
+
+  it('keeps the eraser after a hover hold only when the tablet suppresses contact', () => {
+    const g = recognizer();
+    for (const touched of [false, true]) {
+      g.pointer('move', sample(1, 0));
+      g.pointer('move', sample(1, 0));
+      advance(500);
+      if (touched) {
+        g.pointer('down', sample(1, 0.4, 0));
+        g.pointer('up', sample(0, 0, 0));
+        advance(120);
+      }
+      g.pointer('move', sample(0, 0));
+      expect(g.onHoverClick).toHaveBeenCalledTimes(1);
+    }
+    expect(g.onEraser.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 
   it('opens the palette on two quick barrel clicks without arming the eraser', () => {

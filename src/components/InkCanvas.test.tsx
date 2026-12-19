@@ -457,6 +457,35 @@ it.each([
   }
 });
 
+it('toggles erase and write after Samsung hover holds with no reported contact', () => {
+  const canvas = container.querySelector('.ink-canvas')!;
+  const stroke = () => {
+    pointer(canvas, 'pointerdown', 40, 40, 'pen', 1);
+    pointer(canvas, 'pointermove', 50, 50, 'pen', 1);
+    pointer(canvas, 'pointerup', 50, 50, 'pen');
+  };
+  const hover = (buttons: number) => {
+    const event = new MouseEvent('pointermove', { bubbles: true, button: -1, buttons });
+    Object.assign(event, { pointerId: 1, pointerType: 'pen', isPrimary: true, pressure: 0 });
+    act(() => canvas.dispatchEvent(event));
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    stroke();
+    for (const remaining of [0, 1]) {
+      act(() => { vi.advanceTimersByTime(150); });
+      hover(1);
+      hover(1);
+      act(() => { vi.advanceTimersByTime(600); });
+      hover(0);
+      stroke();
+      expect(onChangeStrokes.mock.lastCall?.[0]).toHaveLength(remaining);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('keeps an iPad Pencil stroke open through zero force and records dots without hover ink', () => {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
   act(() => root.render(<InkCanvas noteId="ipad" defaultTool="pen" strokes={[]}

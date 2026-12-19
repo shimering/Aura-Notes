@@ -1662,6 +1662,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   // Saving a drag can rerender the note while the side button is still held.
   // Keep the gesture listener alive and call the latest drag callbacks.
+  const toggleSpenTool = useRef(() => {});
   const spenDragActions = useRef({ commitActiveDrag, finishEraserDragPreview });
   useLayoutEffect(() => {
     spenDragActions.current = { commitActiveDrag, finishEraserDragPreview };
@@ -1680,6 +1681,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         }
         playToggleAudioFeedback(armed);
         logSpenSample('tool', { note: armed ? 'Hold: eraser' : 'Release: selected tool' });
+      },
+      onHoverClick: () => {
+        if (active) toggleSpenTool.current();
       },
       onDoublePress: () => {
         if (!spenDoublePressOpensMenuRef.current) return;
@@ -1719,6 +1723,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const isPen = (e as PointerEvent).pointerType === 'pen';
       const recentPen = Date.now() - lastStylusActiveTimeRef.current < 400;
       if (!isPen && !recentPen) return;
+      if (isSpenEraserArmedRef.current && !isInkUiTarget(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (isInkUiTarget(e.target)) {
         e.preventDefault();
         clickInkUiControl(e.target);
@@ -2914,6 +2923,15 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       setMarquee(null);
     }
   };
+
+  useLayoutEffect(() => {
+    toggleSpenTool.current = () => {
+      if (isStylusActiveRef.current || isSpenEraserArmedRef.current) return;
+      const next = selectedToolRef.current === 'eraser' ? lastWritingToolRef.current : 'eraser';
+      handleManualToolSelect(next);
+      logSpenSample('tool', { note: 'Hover click: ' + next });
+    };
+  });
 
   // spenLogVersion is bumped (throttled) by logSpenSample while the panel is
   // open; reading the buffer here on every render keeps the list and the
