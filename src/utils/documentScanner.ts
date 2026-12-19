@@ -89,7 +89,7 @@ function isValidDocumentQuad(quad: Quad, width: number, height: number): boolean
   const frameArea = width * height;
   if (frameArea <= 0) return false;
   const area = polygonArea(quad);
-  if (area < frameArea * 0.12 || area > frameArea * 0.98) return false;
+  if (area < frameArea * 0.08 || area > frameArea * 0.96) return false;
 
   // Check convexity (all cross products same non-zero sign)
   let sign = 0;
@@ -104,7 +104,7 @@ function isValidDocumentQuad(quad: Quad, width: number, height: number): boolean
   // Check interior angles are reasonable for a photographed document
   for (let i = 0; i < 4; i++) {
     const angle = interiorAngleDeg(quad[(i + 3) % 4], quad[i], quad[(i + 1) % 4]);
-    if (angle < 35 || angle > 145) return false;
+    if (angle < 40 || angle > 140) return false;
   }
 
   return true;
@@ -202,6 +202,350 @@ function maxAreaQuadFromHull(hull: Point[]): Quad | null {
   return best ? orderQuadCorners(best) : null;
 }
 
+function boxBlur3x3(src: Float32Array, dst: Float32Array, w: number, h: number): void {
+  for (let y = 0; y < h; y++) {
+    const y0 = y > 0 ? y - 1 : 0;
+    const y2 = y < h - 1 ? y + 1 : h - 1;
+    const r0 = y0 * w;
+    const r1 = y * w;
+    const r2 = y2 * w;
+    for (let x = 0; x < w; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x2 = x < w - 1 ? x + 1 : w - 1;
+      dst[r1 + x] =
+        (src[r0 + x0] + src[r0 + x] + src[r0 + x2] +
+          src[r1 + x0] + src[r1 + x] + src[r1 + x2] +
+          src[r2 + x0] + src[r2 + x] + src[r2 + x2]) / 9;
+    }
+  }
+}
+
+function otsuThreshold(hist: Uint32Array, total: number): number {
+  if (total <= 0) return 0;
+  let sumAll = 0;
+  for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+
+  let sumB = 0;
+  let wB = 0;
+  let maxVar = -1;
+  let best = 0;
+
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sumAll - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > maxVar) {
+      maxVar = between;
+      best = t;
+    }
+  }
+  return best;
+}
+
+function quadFromPoints(points: Point[]): Quad | null {
+  if (points.length < 16) return null;
+  const stride = Math.max(1, Math.floor(points.length / 2000));
+  const sampled = stride === 1 ? points : points.filter((_, idx) => idx % stride === 0);
+  const hull = convexHull(sampled);
+  return maxAreaQuadFromHull(hull);
+}
+
+/**
+ * Scores a candidate quad by how strongly its 4 sides sit on Sobel image edges.
+ */
+function scoreQuadEdgeAlignment(quad: Quad, mag: Float32Array, w: number, h: number): number {
+  const samplesPerEdge = 24;
+  let total = 0;
+  let count = 0;
+
+  for (let e = 0; e < 4; e++) {
+    const a = quad[e];
+    const b = quad[(e + 1) % 4];
+    for (let s = 0; s < samplesPerEdge; s++) {
+      const t = (s + 0.5) / samplesPerEdge;
+      const px = Math.round(a.x + (b.x - a.x) * t);
+      const py = Math.round(a.y + (b.y - a.y) * t);
+      let localMax = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        const yy = py + dy;
+        if (yy < 0 || yy >= h) continue;
+        const row = yy * w;
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = px + dx;
+          if (xx < 0 || xx >= w) continue;
+          const v = mag[row + xx];
+          if (v > localMax) localMax = v;
+        }
+      }
+      total += localMax;
+      count++;
+    }
+  }
+
+  return count > 0 ? total / count : 0;
+}
+
+/**
+ * Candidate 1: largest border-contrasting foreground region (4-connected BFS).
+ * Locks onto a bright or differently colored document even on heavily textured backgrounds.
+ */
+function findBorderContrastCandidate(
+  rBlur: Float32Array,
+  gBlur: Float32Array,
+  bBlur: Float32Array,
+  w: number,
+  h: number
+): Quad | null {
+  const count = w * h;
+  const ring = Math.max(2, Math.round(Math.min(w, h) * 0.06));
+  let bgR = 0;
+  let bgG = 0;
+  let bgB = 0;
+  let bgCount = 0;
+
+  for (let y = 0; y < h; y++) {
+    const onY = y < ring || y >= h - ring;
+    for (let x = 0; x < w; x++) {
+      if (!onY && x >= ring && x < w - ring) continue;
+      const i = y * w + x;
+      bgR += rBlur[i];
+      bgG += gBlur[i];
+      bgB += bBlur[i];
+      bgCount++;
+    }
+  }
+
+  if (bgCount === 0) return null;
+  bgR /= bgCount;
+  bgG /= bgCount;
+  bgB /= bgCount;
+
+  const diff = new Float32Array(count);
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < count; i++) {
+    const d = Math.hypot(rBlur[i] - bgR, gBlur[i] - bgG, bBlur[i] - bgB);
+    diff[i] = d;
+    const bin = Math.min(255, Math.round(d));
+    hist[bin]++;
+  }
+
+  const threshold = Math.max(28, otsuThreshold(hist, count));
+  const mask = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (diff[i] >= threshold) mask[i] = 1;
+  }
+
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  const framePerimeter = Math.max(1, 2 * (w + h) - 4);
+  const minArea = count * 0.08;
+  const maxArea = count * 0.92;
+
+  let bestArea = 0;
+  let bestSeed = -1;
+
+  for (let start = 0; start < count; start++) {
+    if (!mask[start] || visited[start]) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+    let area = 0;
+    let borderTouches = 0;
+
+    while (head < tail) {
+      const idx = queue[head++];
+      area++;
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) borderTouches++;
+
+      if (x > 0 && mask[idx - 1] && !visited[idx - 1]) {
+        visited[idx - 1] = 1;
+        queue[tail++] = idx - 1;
+      }
+      if (x < w - 1 && mask[idx + 1] && !visited[idx + 1]) {
+        visited[idx + 1] = 1;
+        queue[tail++] = idx + 1;
+      }
+      if (y > 0 && mask[idx - w] && !visited[idx - w]) {
+        visited[idx - w] = 1;
+        queue[tail++] = idx - w;
+      }
+      if (y < h - 1 && mask[idx + w] && !visited[idx + w]) {
+        visited[idx + w] = 1;
+        queue[tail++] = idx + w;
+      }
+    }
+
+    if (area >= minArea && area <= maxArea && borderTouches < framePerimeter * 0.6 && area > bestArea) {
+      bestArea = area;
+      bestSeed = start;
+    }
+  }
+
+  if (bestSeed < 0) return null;
+
+  // Re-walk only the winning component to collect its boundary pixels cleanly.
+  const compVisited = new Uint8Array(count);
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = bestSeed;
+  compVisited[bestSeed] = 1;
+  const boundary: Point[] = [];
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+
+    const isBoundary =
+      x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+      !mask[idx - 1] || !mask[idx + 1] || !mask[idx - w] || !mask[idx + w];
+    if (isBoundary) boundary.push({ x, y });
+
+    if (x > 0 && mask[idx - 1] && !compVisited[idx - 1]) {
+      compVisited[idx - 1] = 1;
+      queue[tail++] = idx - 1;
+    }
+    if (x < w - 1 && mask[idx + 1] && !compVisited[idx + 1]) {
+      compVisited[idx + 1] = 1;
+      queue[tail++] = idx + 1;
+    }
+    if (y > 0 && mask[idx - w] && !compVisited[idx - w]) {
+      compVisited[idx - w] = 1;
+      queue[tail++] = idx - w;
+    }
+    if (y < h - 1 && mask[idx + w] && !compVisited[idx + w]) {
+      compVisited[idx + w] = 1;
+      queue[tail++] = idx + w;
+    }
+  }
+
+  return quadFromPoints(boundary);
+}
+
+/**
+ * Candidate 2: largest strong-edge connected component after 1px dilation (8-connected BFS).
+ * Fallback when document and background share a similar color.
+ */
+function findEdgeComponentCandidate(
+  mag: Float32Array,
+  threshold: number,
+  w: number,
+  h: number
+): Quad | null {
+  const count = w * h;
+  const raw = new Uint8Array(count);
+  for (let y = 2; y < h - 2; y++) {
+    for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x;
+      if (mag[i] >= threshold) raw[i] = 1;
+    }
+  }
+
+  // Dilate by 1px (3×3) to bridge small gaps along a document border.
+  const dilated = new Uint8Array(count);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (raw[i]) {
+        dilated[i - w - 1] = 1; dilated[i - w] = 1; dilated[i - w + 1] = 1;
+        dilated[i - 1] = 1;     dilated[i] = 1;     dilated[i + 1] = 1;
+        dilated[i + w - 1] = 1; dilated[i + w] = 1; dilated[i + w + 1] = 1;
+      }
+    }
+  }
+
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  let bestBboxArea = 0;
+  let bestSeed = -1;
+
+  for (let start = 0; start < count; start++) {
+    if (!dilated[start] || visited[start]) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+    let minX = w;
+    let maxX = 0;
+    let minY = h;
+    let maxY = 0;
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const ni = row + nx;
+          if (dilated[ni] && !visited[ni]) {
+            visited[ni] = 1;
+            queue[tail++] = ni;
+          }
+        }
+      }
+    }
+
+    const bboxArea = (maxX - minX + 1) * (maxY - minY + 1);
+    if (bboxArea > bestBboxArea && bboxArea >= count * 0.08) {
+      bestBboxArea = bboxArea;
+      bestSeed = start;
+    }
+  }
+
+  if (bestSeed < 0) return null;
+
+  const compVisited = new Uint8Array(count);
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = bestSeed;
+  compVisited[bestSeed] = 1;
+  const points: Point[] = [];
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+    points.push({ x, y });
+
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= h) continue;
+      const row = ny * w;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = x + dx;
+        if (nx < 0 || nx >= w) continue;
+        const ni = row + nx;
+        if (dilated[ni] && !compVisited[ni]) {
+          compVisited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+    }
+  }
+
+  return quadFromPoints(points);
+}
+
 /**
  * Detects a document's 4 corners from an ImageData frame.
  * Runs cleanly on small analysis frames (e.g. 240–400px wide) as well as full images.
@@ -212,41 +556,44 @@ export function detectDocumentQuad(imageData: ImageData): { quad: Quad; detected
     return { quad: defaultDocumentQuad(width, height), detected: false };
   }
 
-  // Work at a reasonable internal resolution for speed and noise suppression.
-  const maxWork = 320;
+  // Work at a compact internal resolution for speed and texture suppression.
+  const maxWork = 240;
   const scale = Math.max(width, height) > maxWork ? maxWork / Math.max(width, height) : 1;
   const w = Math.max(16, Math.round(width * scale));
   const h = Math.max(16, Math.round(height * scale));
   const count = w * h;
 
-  const gray = new Float32Array(count);
+  const rRaw = new Float32Array(count);
+  const gRaw = new Float32Array(count);
+  const bRaw = new Float32Array(count);
   for (let y = 0; y < h; y++) {
     const sy = Math.min(height - 1, Math.floor(y / scale));
     const rowOffset = sy * width;
     for (let x = 0; x < w; x++) {
       const sx = Math.min(width - 1, Math.floor(x / scale));
       const idx = (rowOffset + sx) * 4;
-      gray[y * w + x] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const out = y * w + x;
+      rRaw[out] = data[idx];
+      gRaw[out] = data[idx + 1];
+      bRaw[out] = data[idx + 2];
     }
   }
 
-  // 3×3 box blur to suppress paper texture and camera grain.
-  const blurred = new Float32Array(count);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      blurred[i] =
-        (gray[i - w - 1] +
-          gray[i - w] +
-          gray[i - w + 1] +
-          gray[i - 1] +
-          gray[i] +
-          gray[i + 1] +
-          gray[i + w - 1] +
-          gray[i + w] +
-          gray[i + w + 1]) /
-        9;
-    }
+  // 2-pass 3×3 box blur on each RGB channel suppresses fine background texture.
+  const tmp = new Float32Array(count);
+  const rBlur = new Float32Array(count);
+  const gBlur = new Float32Array(count);
+  const bBlur = new Float32Array(count);
+  boxBlur3x3(rRaw, tmp, w, h);
+  boxBlur3x3(tmp, rBlur, w, h);
+  boxBlur3x3(gRaw, tmp, w, h);
+  boxBlur3x3(tmp, gBlur, w, h);
+  boxBlur3x3(bRaw, tmp, w, h);
+  boxBlur3x3(tmp, bBlur, w, h);
+
+  const gray = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    gray[i] = 0.299 * rBlur[i] + 0.587 * gBlur[i] + 0.114 * bBlur[i];
   }
 
   // Sobel gradient magnitude (ignore 2px outer border).
@@ -258,19 +605,19 @@ export function detectDocumentQuad(imageData: ImageData): { quad: Quad; detected
     for (let x = 2; x < w - 2; x++) {
       const i = y * w + x;
       const gx =
-        -blurred[i - w - 1] +
-        blurred[i - w + 1] -
-        2 * blurred[i - 1] +
-        2 * blurred[i + 1] -
-        blurred[i + w - 1] +
-        blurred[i + w + 1];
+        -gray[i - w - 1] +
+        gray[i - w + 1] -
+        2 * gray[i - 1] +
+        2 * gray[i + 1] -
+        gray[i + w - 1] +
+        gray[i + w + 1];
       const gy =
-        -blurred[i - w - 1] -
-        2 * blurred[i - w] -
-        blurred[i - w + 1] +
-        blurred[i + w - 1] +
-        2 * blurred[i + w] +
-        blurred[i + w + 1];
+        -gray[i - w - 1] -
+        2 * gray[i - w] -
+        gray[i - w + 1] +
+        gray[i + w - 1] +
+        2 * gray[i + w] +
+        gray[i + w + 1];
       const g = Math.hypot(gx, gy);
       mag[i] = g;
       sum += g;
@@ -286,27 +633,24 @@ export function detectDocumentQuad(imageData: ImageData): { quad: Quad; detected
   const mean = sum / samples;
   const variance = Math.max(0, sumSq / samples - mean * mean);
   const stddev = Math.sqrt(variance);
-  const threshold = Math.max(35, mean + 2 * stddev);
+  const edgeThreshold = Math.max(40, mean + 2.2 * stddev);
 
-  const edgePoints: Point[] = [];
-  for (let y = 2; y < h - 2; y++) {
-    for (let x = 2; x < w - 2; x++) {
-      if (mag[y * w + x] >= threshold) {
-        edgePoints.push({ x, y });
-      }
-    }
+  const c1Raw = findBorderContrastCandidate(rBlur, gBlur, bBlur, w, h);
+  const c1 = c1Raw && isValidDocumentQuad(c1Raw, w, h) ? c1Raw : null;
+
+  const c2Raw = findEdgeComponentCandidate(mag, edgeThreshold, w, h);
+  const c2 = c2Raw && isValidDocumentQuad(c2Raw, w, h) ? c2Raw : null;
+
+  let workQuad: Quad | null = null;
+  if (c1 && c2) {
+    const score1 = scoreQuadEdgeAlignment(c1, mag, w, h);
+    const score2 = scoreQuadEdgeAlignment(c2, mag, w, h);
+    // Slight preference for the solid foreground region when alignment scores are close.
+    workQuad = score1 * 1.1 >= score2 ? c1 : c2;
+  } else {
+    workQuad = c1 ?? c2;
   }
 
-  if (edgePoints.length < 16) {
-    return { quad: defaultDocumentQuad(width, height), detected: false };
-  }
-
-  // Subsample evenly if there are very many edge points to keep hull computation instant.
-  const stride = Math.max(1, Math.floor(edgePoints.length / 2000));
-  const sampled = stride === 1 ? edgePoints : edgePoints.filter((_, idx) => idx % stride === 0);
-
-  const hull = convexHull(sampled);
-  const workQuad = maxAreaQuadFromHull(hull);
   if (!workQuad) {
     return { quad: defaultDocumentQuad(width, height), detected: false };
   }

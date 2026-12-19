@@ -90,6 +90,8 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   const draggingCornerRef = useRef<number | null>(null);
   const baseNameRef = useRef<string>('scanned-document');
   const statusTimerRef = useRef<number | null>(null);
+  const liveQuadRef = useRef<Quad | null>(null);
+  const missedFramesRef = useRef(0);
 
   const showStatus = useCallback((msg: string) => {
     setStatusMessage(msg);
@@ -107,6 +109,8 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       videoRef.current.srcObject = null;
     }
     setCameraReady(false);
+    liveQuadRef.current = null;
+    missedFramesRef.current = 0;
     setLiveQuad(null);
     setLiveDetected(false);
   }, []);
@@ -219,8 +223,27 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       ctx.drawImage(video, 0, 0, w, h);
       const result = detectDocumentQuad(ctx.getImageData(0, 0, w, h));
       setLiveSize({ width: w, height: h });
-      setLiveQuad(result.detected ? result.quad : null);
-      setLiveDetected(result.detected);
+      if (result.detected) {
+        missedFramesRef.current = 0;
+        const prev = liveQuadRef.current;
+        const alpha = 0.45;
+        const next: Quad = prev
+          ? (result.quad.map((pt, i) => ({
+              x: prev[i].x + (pt.x - prev[i].x) * alpha,
+              y: prev[i].y + (pt.y - prev[i].y) * alpha,
+            })) as Quad)
+          : result.quad;
+        liveQuadRef.current = next;
+        setLiveQuad(next);
+        setLiveDetected(true);
+      } else {
+        missedFramesRef.current += 1;
+        if (missedFramesRef.current > 2) {
+          liveQuadRef.current = null;
+          setLiveQuad(null);
+          setLiveDetected(false);
+        }
+      }
     }, 250);
 
     return () => window.clearInterval(timer);
@@ -536,7 +559,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                 autoPlay
                 playsInline
                 muted
-                className="max-h-full max-w-full rounded-xl bg-black object-contain"
+                className="h-full w-full rounded-xl bg-black object-contain"
               />
               {liveQuad && liveSize.width > 0 && liveSize.height > 0 && (
                 <svg

@@ -2518,13 +2518,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         beginObjectMove(e, hit);
         return;
       }
-      // Other objects still use a hold to select.
+      // A tap selects the object immediately; holding also selects without lifting.
       clearTouchTap();
       e.preventDefault();
       touchTap.current = {
         pointer: e.pointerId,
         client,
-        run: () => {},
+        run: () => {
+          setInsertionPoint(null);
+          selectObject(hit);
+        },
         hold: window.setTimeout(() => {
           if (touchTap.current?.pointer !== e.pointerId) return;
           clearTouchTap();

@@ -66,11 +66,20 @@ export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
     const pointerId = event.pointerId;
     const start = { x: event.clientX, y: event.clientY };
     let timer = 0;
+    function onUp(upEvent: PointerEvent) {
+      if (upEvent.pointerId !== pointerId) return;
+      cleanup();
+      onSelect(arrow.id);
+    }
+    function onCancel(cancelEvent: PointerEvent) {
+      if (cancelEvent.pointerId !== pointerId) return;
+      cleanup();
+    }
     function cleanup() {
       window.clearTimeout(timer);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', cleanup);
-      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     }
     function onMove(moveEvent: PointerEvent) {
       if (moveEvent.pointerId !== pointerId) return;
@@ -82,8 +91,8 @@ export const NoteArrowLayer: React.FC<NoteArrowLayerProps> = ({
       onSelect(arrow.id);
     }, ARROW_SELECT_HOLD_MS);
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', cleanup);
-    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const beginDrag = (event: React.PointerEvent, arrow: NoteArrow, mode: DragMode) => {

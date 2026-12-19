@@ -99,6 +99,41 @@ describe('documentScanner', () => {
       expect(Math.abs(bl.y - bottom)).toBeLessThanOrEqual(5);
     });
 
+    it('locks onto a white document over a textured background with stray lines', () => {
+      const width = 240;
+      const height = 180;
+      const left = 68;
+      const right = 166;
+      const top = 74;
+      const bottom = 140;
+
+      const image = makeImageData(width, height, (x, y) => {
+        if (x >= left && x <= right && y >= top && y <= bottom) {
+          return [244, 240, 242];
+        }
+        // Stray dark/red vertical line near the right edge of the frame (like a bag zip)
+        if (x >= 202 && x <= 205 && y >= 25 && y <= 165) {
+          return [165, 35, 65];
+        }
+        // High-contrast ribbed teal background texture
+        const rib = (x % 4 === 0 ? 18 : -14) + (y % 6 === 0 ? 10 : -8);
+        return [128 + rib, 156 + rib, 152 + rib];
+      });
+
+      const result = detectDocumentQuad(image);
+      expect(result.detected).toBe(true);
+
+      const [tl, tr, br, bl] = result.quad;
+      expect(Math.abs(tl.x - left)).toBeLessThanOrEqual(8);
+      expect(Math.abs(tl.y - top)).toBeLessThanOrEqual(8);
+      expect(Math.abs(tr.x - right)).toBeLessThanOrEqual(8);
+      expect(Math.abs(tr.y - top)).toBeLessThanOrEqual(8);
+      expect(Math.abs(br.x - right)).toBeLessThanOrEqual(8);
+      expect(Math.abs(br.y - bottom)).toBeLessThanOrEqual(8);
+      expect(Math.abs(bl.x - left)).toBeLessThanOrEqual(8);
+      expect(Math.abs(bl.y - bottom)).toBeLessThanOrEqual(8);
+    });
+
     it('falls back to the inset default quad on a blank uniform image', () => {
       const image = makeImageData(200, 200, () => [240, 240, 240]);
       const result = detectDocumentQuad(image);
