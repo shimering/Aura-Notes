@@ -6,6 +6,7 @@ import { endsWord, findNoteLinks, isNoteLink } from '../utils/noteLinks';
 import type { Point } from '../utils/inkSelection';
 import { boxSelector, offsetWithin, placePicture } from '../utils/pageObjects';
 import { createNoteTable, ensureTableColumns, recalculateTable, tableBoxSelector } from '../utils/noteTable';
+import { compressImageFile } from '../utils/imageCompression';
 
 export type InsertionPosition = Point & { centered?: boolean };
 
@@ -24,8 +25,10 @@ export interface TextEditorRef {
   /** The link under a client point, so a tap opens it outside edit mode. */
 }
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_NOTE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_MB = 10;
+const MAX_NOTE_MB = 15;
+const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+const MAX_NOTE_BYTES = MAX_NOTE_MB * 1024 * 1024;
 const pictureType = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
 
 function readDataUrl(file: File): Promise<string> {
@@ -480,16 +483,25 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (files.some((file) => !pictureType.test(file.type))) {
       throw new Error('Drop a PNG, JPEG, GIF, WebP, AVIF or BMP picture.');
     }
-    if (files.some((file) => !file.size || file.size > MAX_FILE_BYTES)) {
-      throw new Error('Each picture must be between 1 byte and 5 MB.');
+    if (files.some((file) => !file.size)) {
+      throw new Error(`Each picture must be between 1 byte and ${MAX_FILE_MB} MB.`);
     }
-    if (files.reduce((bytes, file) => bytes + file.size, 0) * 4 / 3 > MAX_NOTE_BYTES) {
-      throw new Error('These pictures would take the note above the 10 MB sync limit.');
+    const preparedFiles = await Promise.all(
+      files.map(async (file) => ({
+        originalName: file.name,
+        file: await compressImageFile(file, { maxBytes: MAX_FILE_BYTES }),
+      }))
+    );
+    if (preparedFiles.some(({ file }) => !file.size || file.size > MAX_FILE_BYTES)) {
+      throw new Error(`Each picture must be between 1 byte and ${MAX_FILE_MB} MB.`);
     }
-    const images = await Promise.all(files.map(async (file, index) => {
+    if (preparedFiles.reduce((bytes, { file }) => bytes + file.size, 0) * 4 / 3 > MAX_NOTE_BYTES) {
+      throw new Error(`These pictures would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
+    }
+    const images = await Promise.all(preparedFiles.map(async ({ file, originalName }, index) => {
       const image = document.createElement('img');
       image.src = await readDataUrl(file);
-      image.alt = file.name;
+      image.alt = originalName;
       const availableWidth = editor.clientWidth - (point.centered ? 0 : point.x);
       const width = Math.max(48, Math.min(280, availableWidth));
       if (point.centered) await image.decode?.().catch(() => undefined);
@@ -504,7 +516,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (editor !== editorRef.current || noteId !== latestNote.current.id) return [];
     const content = sanitizeNoteHtml(editor.innerHTML) + images.map((image) => image.outerHTML).join('');
     if (exceedsNoteLimit(content)) {
-      throw new Error('These pictures would take the note above the 10 MB sync limit.');
+      throw new Error(`These pictures would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }
     editor.append(...images);
     handleInput();
@@ -548,27 +560,32 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
 
   const replacePicture = async (image: HTMLImageElement, file: File) => {
     const noteId = latestNote.current.id;
-    if (!file.size || file.size > MAX_FILE_BYTES || !pictureType.test(file.type)) {
-      throw new Error('Choose a PNG, JPEG, GIF, WebP, AVIF or BMP picture up to 5 MB.');
+    const originalName = file.name;
+    if (!file.size || !pictureType.test(file.type)) {
+      throw new Error(`Choose a PNG, JPEG, GIF, WebP, AVIF or BMP picture up to ${MAX_FILE_MB} MB.`);
     }
-    const data = await readDataUrl(file);
+    const preparedFile = await compressImageFile(file, { maxBytes: MAX_FILE_BYTES });
+    if (!preparedFile.size || preparedFile.size > MAX_FILE_BYTES) {
+      throw new Error(`Choose a PNG, JPEG, GIF, WebP, AVIF or BMP picture up to ${MAX_FILE_MB} MB.`);
+    }
+    const data = await readDataUrl(preparedFile);
     const editor = editorRef.current;
     if (latestNote.current.id !== noteId || !editor?.contains(image)) return;
     const replacement = image.cloneNode() as HTMLImageElement;
     replacement.src = data;
-    replacement.alt = file.name;
+    replacement.alt = originalName;
     const content = Array.from(editor.children, (node) => node === image ? replacement.outerHTML : node.outerHTML).join('');
     if (exceedsNoteLimit(content)) {
-      throw new Error('This picture would take the note above the 10 MB sync limit.');
+      throw new Error(`This picture would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }
     image.src = data;
-    image.alt = file.name;
+    image.alt = originalName;
     handleInput();
   };
 
   const insertPdf = async (file: File) => {
     const noteId = note.id;
-    if (!file.size || file.size > MAX_FILE_BYTES) throw new Error('Choose a file between 1 byte and 5 MB.');
+    if (!file.size || file.size > MAX_FILE_BYTES) throw new Error(`Choose a file between 1 byte and ${MAX_FILE_MB} MB.`);
     if (!(await file.slice(0, 5).text()).startsWith('%PDF-')) throw new Error('The selected file is not a PDF.');
     const data = await readDataUrl(file);
     if (!editorRef.current || latestNote.current.id !== noteId) return;
@@ -579,7 +596,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     const markup = `<p>${link.outerHTML}</p><p><br></p>`;
     const content = sanitizeNoteHtml(editorRef.current.innerHTML) + markup;
     if (exceedsNoteLimit(content)) {
-      throw new Error('This file would take the note above the 10 MB sync limit.');
+      throw new Error(`This file would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }
     const box = getWritingBox();
     if (box) insertMarkup(box, getEditorRange(box), markup);
