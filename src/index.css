@@ -248,6 +248,7 @@ canvas.ink-canvas {
 
 /* One A4 sheet of paper: crisp edge, soft lift, no layout border. */
 .note-paper {
+  isolation: isolate;
   background-color: #fffefb;
   border-radius: 2px;
   outline: 1px solid rgba(15, 23, 42, 0.09);
@@ -1292,6 +1293,10 @@ canvas.ink-canvas {
 .editable-note-content img { display: inline-block; max-width: 100%; height: auto; }
 .editable-note-content img[data-picture-wrap="left"] { float: left; margin: 0 .75em .4em 0; }
 .editable-note-content img[data-picture-wrap="right"] { float: right; margin: 0 0 .4em .75em; }
+/* Keep free images movable across ink and arrows, below selection handles. */
+.note-paper img[data-picture-layer] { position: relative; }
+.note-paper img[data-picture-layer="front"] { z-index: 37; }
+.note-paper img[data-picture-layer="back"] { z-index: -11; }
 .editable-note-content img[data-picture-wrap="free"] { position: absolute; max-width: none; }
 .editable-note-content img { transform-origin: top left; -webkit-user-drag: none; }
 .editable-note-content > [data-note-positioned="true"] {
@@ -1386,7 +1391,7 @@ canvas.ink-canvas {
 }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls button svg:only-child { width: 20px; height: 20px; }
 .workspace-ribbon[data-tablet] .pen-toolbar-controls > span { margin-inline: 0; }
-.workspace-ribbon[data-tablet] [aria-label="Tools"] { left: auto; right: max(10px, calc(50% - 340px)); translate: none; transform: none; }
+.pen-menu { left: var(--menu-start, 0px); max-width: calc(100vw - 20px); }
 .workspace-ribbon[data-tablet] [aria-label="Tools"] button { min-height: 44px; }
 .tablet-extra-tools button:enabled:hover { background: var(--notes-ui-active); border-radius: 10px; }
 .tablet-extra-tools button { display: flex; width: 100%; align-items: center; gap: 12px; padding-inline: 10px; font-size: 14px; }
@@ -1701,7 +1706,7 @@ main:has([data-writing-edge]) {
 }
 .workspace-ribbon[data-tablet] [data-edge="bottom"] > .glass-panel { top: auto; bottom: calc(100% + 10px); }
 .workspace-ribbon[data-tablet] :is([data-edge="left"],[data-edge="right"]) > .glass-panel {
-  top: 50%; margin: 0; left: calc(100% + 10px); right: auto; transform: translateY(-50%);
+  top: var(--menu-start, 0px); margin: 0; left: calc(100% + 10px); right: auto;
 }
 .workspace-ribbon[data-tablet] [data-edge="right"] > .glass-panel { left: auto; right: calc(100% + 10px); }
 .tablet-format-options {

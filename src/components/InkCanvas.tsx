@@ -1826,17 +1826,27 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     commitStrokes(strokesRef.current.map((stroke) => ids.has(stroke.id) ? { ...stroke, ...change } : stroke));
   };
 
-  const bringSelectionToFront = useCallback(() => {
+  const orderSelection = (layer: 'front' | 'back') => {
+    const editor = getEditor();
+    const pictures = new Set(selectedPicturesRef.current);
+    if (editor && pictures.size) {
+      // Move free pictures in document order to break ties within a layer.
+      // Wrapped images must keep their position in the text flow.
+      const free = [];
+      for (const image of editor.querySelectorAll('img')) {
+        if (!pictures.has(image)) continue;
+        image.dataset.pictureLayer = layer;
+        if (image.parentElement === editor && image.dataset.pictureWrap === 'free') free.push(image);
+      }
+      if (layer === 'front') editor.append(...free);
+      else editor.prepend(...free);
+      textEditor?.current?.savePageObjects();
+    }
     const ids = new Set(selectedIdsRef.current);
-    if (ids.size === 0) return;
-    commitStrokes(reorderSelection(strokesRef.current, ids, 'front'));
-  }, [commitStrokes]);
-
-  const sendSelectionToBack = useCallback(() => {
-    const ids = new Set(selectedIdsRef.current);
-    if (ids.size === 0) return;
-    commitStrokes(reorderSelection(strokesRef.current, ids, 'back'));
-  }, [commitStrokes]);
+    if (ids.size) commitStrokes(reorderSelection(strokesRef.current, ids, layer));
+  };
+  const bringSelectionToFront = () => orderSelection('front');
+  const sendSelectionToBack = () => orderSelection('back');
 
   /**
    * Starts a move, resize or rotate of the selected objects. The strokes are
@@ -2258,7 +2268,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
     }
     pickInk(true);
-    return hits.length ? hits : nearby;
+    // Preserve reverse document order for ties, matching CSS paint order.
+    const rank = ({ picture }: ObjectHit) =>
+      picture?.dataset.pictureLayer === 'front' ? 1 : picture?.dataset.pictureLayer === 'back' ? -1 : 0;
+    return (hits.length ? hits : nearby).sort((a, b) => rank(b) - rank(a));
   };
 
   const isSelectedObject = ({ box, picture, ids }: ObjectHit) =>
@@ -3201,6 +3214,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             </form>
             {selectedDrawings.size > 1 && <button type="button" className="ribbon-command" onClick={() => changeInkGroup(false)}>Group ink</button>}
             {hasGroupedInk && <button type="button" className="ribbon-command" onClick={() => changeInkGroup(true)}>Ungroup ink</button>}
+          </>}
+          {(selectedIds.length > 0 || selectedPictures.length > 0) && <>
             {ribbonButton('Bring to front', BringToFront, bringSelectionToFront)}
             {ribbonButton('Send to back', SendToBack, sendSelectionToBack)}
           </>}
@@ -3396,7 +3411,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                   <canvas
                     ref={backCanvasRef}
                     aria-hidden="true"
-                    className="absolute inset-0 z-10 block pointer-events-none"
+                    className="absolute inset-0 -z-10 block pointer-events-none"
                   />
 
                   {/* Typed text lives between the back and front ink layers. Its
@@ -3423,7 +3438,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
                   <div
                     ref={textLayerRef}
-                    className={`relative z-20 ${activeTool === 'text' ? '' : 'pointer-events-none'}`}
+                    className={`relative ${activeTool === 'text' ? '' : 'pointer-events-none'}`}
                     style={textLayerStyle}
                     data-arrow-mode={arrowMode ? '' : undefined}
                   >

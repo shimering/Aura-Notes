@@ -56,6 +56,8 @@ export function sanitizeNoteHtml(html: string): string {
         attribute.keepAttr = node.nodeName === 'FONT' && formattingStyles['font-family'].test(attribute.attrValue);
       } else if (attribute.attrName === 'color') {
         attribute.keepAttr = colorValue.test(attribute.attrValue.trim());
+      } else if (attribute.attrName === 'data-picture-layer') {
+        attribute.keepAttr = node.nodeName === 'IMG' && ['front', 'back'].includes(attribute.attrValue);
       } else if (attribute.attrName === 'data-picture-wrap') {
         attribute.keepAttr = node.nodeName === 'IMG' && Object.hasOwn(pictureWraps, attribute.attrValue);
       } else if (attribute.attrName === 'data-note-positioned') {
@@ -94,7 +96,7 @@ export function sanitizeNoteHtml(html: string): string {
     ? purifier.sanitize(html, {
       ALLOWED_TAGS: tags,
       ALLOWED_ATTR: ['style', 'color', 'start', 'reversed', 'value', 'align', 'size', 'face',
-        'src', 'alt', 'href', 'download', 'data-picture-wrap', 'data-note-positioned', 'data-note-table',
+        'src', 'alt', 'href', 'download', 'data-picture-wrap', 'data-picture-layer', 'data-note-positioned', 'data-note-table',
         'data-note-id', 'data-cell-formula'],
       ADD_DATA_URI_TAGS: ['a'],
       ALLOW_DATA_ATTR: false,

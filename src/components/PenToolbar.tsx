@@ -1,5 +1,5 @@
 import { DockHandle, DockSettings, FavoriteSwatches, SaveFavorite, type TabletTools } from './TabletTools';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import {
   Pen,
   Feather,
@@ -77,7 +77,7 @@ interface PenToolbarProps {
 }
 
 /** Which dropdown is currently open. Only one panel is ever visible at a time. */
-type ToolbarMenu = 'dock' | 'tool' | 'color' | 'size' | null;
+type ToolbarMenu = 'dock' | 'tool' | 'color' | 'size' | 'eraser' | 'select' | 'fountain' | 'pen' | 'highlighter' | null;
 
 const TOOL_OPTIONS: {
   id: PenTool;
@@ -185,7 +185,7 @@ const TRIGGER =
   'relative flex h-10 shrink-0 items-center justify-center rounded-xl transition active:scale-95 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark';
 const TRIGGER_OPEN = 'bg-surface-subtle-light dark:bg-surface-subtle-dark';
 const PANEL =
-  'absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 p-2 rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark animate-in fade-in duration-150';
+  'pen-menu absolute top-full mt-2 z-50 p-2 rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark animate-in fade-in duration-150';
 const DIVIDER = 'h-6 w-px shrink-0 bg-surface-subtle-light dark:bg-surface-subtle-dark';
 
 const MenuHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -255,6 +255,37 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
     };
   }, [openMenu]);
 
+  // Panels are siblings of the controls so a scrolling toolbar cannot clip them.
+  // Measure the actual trigger, including when several buttons share one panel.
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const panel = panelRef.current;
+    const anchor = triggerRefs.current[openMenu];
+    const bar = toolbarRef.current;
+    if (!panel || !anchor || !bar) return;
+    const vertical = tablet && (tools?.edge === 'left' || tools?.edge === 'right');
+    const position = () => {
+      const button = anchor.getBoundingClientRect();
+      const origin = bar.getBoundingClientRect();
+      const center = vertical ? button.top + button.height / 2 : button.left + button.width / 2;
+      const size = vertical ? panel.offsetHeight : panel.offsetWidth;
+      const limit = vertical ? window.innerHeight : window.innerWidth;
+      const start = Math.max(10, Math.min(center - size / 2, limit - size - 10));
+      panel.style.setProperty('--menu-start', (start - (vertical
+        ? origin.top + bar.clientTop : origin.left + bar.clientLeft)) + 'px');
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    [panel, bar, anchor].forEach(el => observer.observe(el));
+    window.addEventListener('resize', position);
+    bar.addEventListener('scroll', position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      bar.removeEventListener('scroll', position, true);
+    };
+  }, [openMenu, tablet, tools?.edge]);
+
   // Land focus on the panel's first control, so a keyboard user reaching the
   // trigger does not have to tab through the rest of the toolbar to get in.
   useEffect(() => {
@@ -277,6 +308,37 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
 
   const triggerClass = (menu: Exclude<ToolbarMenu, null>, extraClasses = '') =>
     `${TRIGGER} ${openMenu === menu ? TRIGGER_OPEN : ''} ${extraClasses}`;
+
+  const eraserModes = (
+    <>
+      <MenuHeading>Eraser mode</MenuHeading>
+      <div className="grid grid-cols-2 gap-1">
+        {ERASER_MODES.map((mode) => {
+          const isSelected = eraserMode === mode.id;
+          return (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => {
+                onChangeEraserMode?.(mode.id);
+                if (openMenu === 'eraser') closeMenu();
+              }}
+              title={mode.description}
+              aria-pressed={isSelected}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-sm transition active:scale-95 ${
+                isSelected
+                  ? 'bg-rose-500 font-semibold text-white shadow-md'
+                  : 'text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
+              }`}
+            >
+              {mode.icon}
+              <span>{mode.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
 
   const dotSize = isEraser
     ? Math.min(16, Math.max(6, Math.round(currentEraserWidth / 3.5)))
@@ -302,10 +364,15 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             ['select', 'Select', Lasso]
           ] as const).map(([tool, label, Icon]) => (
             <button key={tool} type="button" className="tablet-ink-tool" title={label}
+              ref={node => { triggerRefs.current[tool] = node; }}
+              aria-expanded={openMenu === tool} aria-controls={openMenu === tool ? panelId : undefined}
               aria-label={label} aria-pressed={activeTool === tool}
               onClick={() => {
-                if (activeTool !== tool) pickTool(tool);
-                else toggleMenu(isEraser || tool === 'select' ? 'tool' : 'size');
+                if (tool === 'eraser') {
+                  if (!isEraser) onSelectTool(tool);
+                  toggleMenu(tool);
+                } else if (activeTool !== tool) pickTool(tool);
+                else toggleMenu(tool);
               }}>
               <Icon size={20} />
             </button>
@@ -317,7 +384,9 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             <Pen size={18} aria-hidden="true" />
           </button>
           <button type="button" className="phone-editor-action" aria-label="Eraser" aria-pressed={isEraser}
-            onClick={() => pickTool('eraser')}><Eraser size={18} aria-hidden="true" /></button>
+            ref={node => { triggerRefs.current.eraser = node; }}
+            aria-expanded={openMenu === 'eraser'} aria-controls={openMenu === 'eraser' ? panelId : undefined}
+            onClick={() => { if (!isEraser) onSelectTool('eraser'); toggleMenu('eraser'); }}><Eraser size={18} aria-hidden="true" /></button>
         </>}
         {/* Active tool — the menu holds every tool and its options. */}
         <button
@@ -496,9 +565,14 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           <DockSettings tools={tools} />
         </div>
       )}
-      {openMenu === 'tool' && (
-        <div ref={panelRef} id={panelId} className={`${PANEL} w-[248px] max-h-[70vh] overflow-y-auto`} role="group" aria-label="Tools">
-          {tablet && <div className="tablet-extra-tools">
+      {openMenu === 'eraser' && (
+        <div ref={panelRef} id={panelId} className={`${PANEL} w-[224px]`} role="group" aria-label="Eraser mode">
+          {eraserModes}
+        </div>
+      )}
+      {(openMenu === 'tool' || openMenu === 'select') && (
+        <div ref={panelRef} id={panelId} className={`${PANEL} w-[248px] max-h-[70vh] overflow-y-auto`} role="group" aria-label={openMenu === 'select' ? 'Selection shape' : 'Tools'}>
+          {tablet && openMenu === 'tool' && <div className="tablet-extra-tools">
             <button type="button" className="compact-redo" disabled={!canRedo}
               onClick={() => { closeMenu(); onRedo(); }}><Redo2 size={17} /> Redo stroke</button>
             <button type="button" aria-pressed={isStylusOnly} onClick={onToggleStylusOnly}>
@@ -540,32 +614,10 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           </div>
 
           </>}
-          {activeTool === 'eraser' && (
+          {!tablet && activeTool === 'eraser' && (
             <>
               <div className="my-2 h-px bg-surface-subtle-light dark:bg-surface-subtle-dark" />
-              <MenuHeading>Eraser mode</MenuHeading>
-              <div className="grid grid-cols-2 gap-1">
-                {ERASER_MODES.map((mode) => {
-                  const isSelected = eraserMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => onChangeEraserMode?.(mode.id)}
-                      title={mode.description}
-                      aria-pressed={isSelected}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-[11px] transition active:scale-95 ${
-                        isSelected
-                          ? 'bg-rose-500 font-semibold text-white shadow-md'
-                          : 'text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
-                      }`}
-                    >
-                      {mode.icon}
-                      <span>{mode.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {eraserModes}
               <p className="px-1 pt-1.5 text-[10px] leading-snug text-ink-muted-light dark:text-ink-muted-dark">
                 {eraserMode === 'pixel'
                   ? 'Erases only the covered part of a stroke.'
@@ -582,7 +634,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             </>
           )}
 
-          {activeTool === 'select' && (
+          {(openMenu === 'select' || (!tablet && activeTool === 'select')) && (
             <>
               <div className="my-2 h-px bg-surface-subtle-light dark:bg-surface-subtle-dark" />
               <MenuHeading>Selection shape</MenuHeading>
@@ -660,7 +712,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
         </div>
       )}
 
-      {openMenu === 'size' && (
+      {(openMenu === 'size' || openMenu === 'fountain' || openMenu === 'pen' || openMenu === 'highlighter') && (
         <div ref={panelRef} id={panelId} className={`${PANEL} w-[236px]`} role="group" aria-label={isEraser ? 'Eraser size' : 'Pen size'}>
           <MenuHeading>{isEraser ? 'Eraser size' : 'Pen size'}</MenuHeading>
           <div className="grid grid-cols-4 gap-1">
@@ -705,29 +757,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           {isEraser && (
             <>
               <div className="my-2 h-px bg-surface-subtle-light dark:bg-surface-subtle-dark" />
-              <MenuHeading>Eraser mode</MenuHeading>
-              <div className="grid grid-cols-2 gap-1">
-                {ERASER_MODES.map((mode) => {
-                  const isSelected = eraserMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => onChangeEraserMode?.(mode.id)}
-                      title={mode.description}
-                      aria-pressed={isSelected}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-[11px] transition active:scale-95 ${
-                        isSelected
-                          ? 'bg-rose-500 font-semibold text-white shadow-md'
-                          : 'text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
-                      }`}
-                    >
-                      {mode.icon}
-                      <span>{mode.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {eraserModes}
               <p className="px-1 pt-1.5 text-[10px] leading-snug text-ink-muted-light dark:text-ink-muted-dark">
                 S Pen side button erases with these settings.
               </p>

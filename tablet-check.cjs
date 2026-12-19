@@ -86,6 +86,88 @@ async function checkTextBox(page, button, tab, cdp) {
   assert.equal(await box.textContent(), 'New at the tap');
   await tab('Draw');
 }
+async function checkDrawingMenus(page, button, width, height) {
+  for (const edge of ['top', 'bottom', 'left', 'right']) {
+    await button('Position toolbar').tap();
+    await button(edge).tap();
+    await page.keyboard.press('Escape');
+    for (const name of ['Ink color', 'More drawing tools', 'Pen size', 'Fountain pen', 'Select', 'Eraser']) {
+      const trigger = button(name);
+      if (name === 'Select') await trigger.tap();
+      await trigger.tap();
+      const menu = page.locator('.pen-menu');
+      await menu.waitFor();
+      await page.waitForTimeout(220);
+      const anchor = await trigger.boundingBox();
+      const popup = await menu.boundingBox();
+      const vertical = edge === 'left' || edge === 'right';
+      const axis = vertical ? 'y' : 'x';
+      const size = vertical ? 'height' : 'width';
+      const center = anchor[axis] + anchor[size] / 2;
+      const expected = Math.max(10, Math.min(center - popup[size] / 2, (vertical ? height : width) - popup[size] - 10));
+      const detail = JSON.stringify({ width, edge, name, anchor, popup });
+      assert.ok(Math.abs(popup[axis] - expected) < 2, detail);
+      assert.ok(popup.x >= 0 && popup.x + popup.width <= width && popup.y >= 0 && popup.y + popup.height <= height, detail);
+      if (edge === 'top') assert.ok(popup.y >= anchor.y + anchor.height, detail);
+      if (edge === 'bottom') assert.ok(popup.y + popup.height <= anchor.y, detail);
+      if (edge === 'left') assert.ok(popup.x >= anchor.x + anchor.width, detail);
+      if (edge === 'right') assert.ok(popup.x + popup.width <= anchor.x, detail);
+      if (name === 'Eraser') {
+        assert.equal(await menu.getByRole('button').count(), 2);
+        await button('Pixel').tap();
+        await menu.waitFor({ state: 'hidden' });
+        await trigger.tap();
+        assert.equal(await button('Pixel').getAttribute('aria-pressed'), 'true');
+        await button('Object').tap();
+        await button('Fountain pen').tap();
+      } else {
+        await page.keyboard.press('Escape');
+      }
+    }
+  }
+  await button('Position toolbar').tap();
+  await button('top').tap();
+  await page.keyboard.press('Escape');
+  console.log('Drawing menus passed', width, height);
+}
+
+async function checkPictureLayers(page) {
+  await page.locator('.note-paper').evaluate(async paper => {
+    const rect = paper.getBoundingClientRect();
+    const canvas = document.createElement('canvas');
+    canvas.width = 180;
+    canvas.height = 110;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'purple';
+    ctx.fillRect(0, 0, 180, 110);
+    const dataTransfer = new DataTransfer();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    dataTransfer.items.add(new File([blob], 'test.png', { type: 'image/png' }));
+    paper.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer,
+      clientX: rect.left + 160, clientY: rect.top + 190 }));
+  });
+  const image = page.locator('[data-note-editor] img').first();
+  await image.waitFor();
+  for (const [label, layer] of [['Send to back', 'back'], ['Bring to front', 'front']]) {
+    const action = page.locator('[data-ink-ui="selection"]:not([data-ink-hover])').getByRole('button', { name: label });
+    await action.tap();
+    assert.equal(await image.getAttribute('data-picture-layer'), layer);
+    const inFront = await image.evaluate(img => {
+      const canvas = document.querySelector('.ink-canvas');
+      const rect = img.getBoundingClientRect();
+      img.style.pointerEvents = canvas.style.pointerEvents = 'auto';
+      const stack = document.elementsFromPoint(rect.x + 20, rect.y + 20);
+      img.style.pointerEvents = canvas.style.pointerEvents = '';
+      if (!stack.includes(img) || !stack.includes(canvas)) throw Error('Missing image or ink at overlap');
+      return stack.indexOf(img) < stack.indexOf(canvas);
+    });
+    assert.equal(inFront, layer === 'front');
+  }
+  await page.waitForTimeout(400);
+  await page.reload();
+  await page.locator('[data-note-editor] img[data-picture-layer="front"]').waitFor();
+}
+
 async function check(browser, width, height) {
   const page = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width, height } });
   page.setDefaultTimeout(4000);
@@ -100,6 +182,7 @@ async function check(browser, width, height) {
   const tab = name => page.getByRole('tab', { name, exact: true }).tap();
   await button('Notes list').tap();
   await button('Create new note').tap();
+  await checkDrawingMenus(page, button, width, height);
   const cdp = await page.context().newCDPSession(page);
   await tab('Type');
   await page.keyboard.type('AB');
@@ -168,6 +251,7 @@ async function check(browser, width, height) {
   await button('Pages, 1 of 2').tap();
   await button('Page 2').tap();
   assert.equal(await page.locator('[data-note-positioned]').first().textContent(), 'Second page');
+  if (width === 1180) await checkPictureLayers(page);
   console.log(width, height, 'passed');
   await page.close();
 }
@@ -175,7 +259,7 @@ async function check(browser, width, height) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
-    await Promise.all([[820, 1180], [1180, 820], [640, 600]].map(size => check(browser, ...size)));
+    await Promise.all([[1280, 613], [820, 1180], [1180, 820], [640, 600]].map(size => check(browser, ...size)));
   } finally {
     await browser.close();
   }

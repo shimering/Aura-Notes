@@ -187,8 +187,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
         <button
           type="button"
           onClick={onBringToFront}
-          disabled={count === 0}
-          title="Bring in front of the text"
+          disabled={count + pictureCount === 0}
+          title="Bring to front" aria-label="Bring to front"
           className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed"
         >
           <BringToFront className="w-3.5 h-3.5" />
@@ -197,8 +197,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
         <button
           type="button"
           onClick={onSendToBack}
-          disabled={count === 0}
-          title="Send behind the text"
+          disabled={count + pictureCount === 0}
+          title="Send to back" aria-label="Send to back"
           className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed"
         >
           <SendToBack className="w-3.5 h-3.5" />
