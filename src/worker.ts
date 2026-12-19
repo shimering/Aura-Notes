@@ -164,7 +164,7 @@ function isSameOriginRequest(request: Request, origin: string): boolean {
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const NOTE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const MAX_NOTE_BYTES = 15 * 1024 * 1024;
+const MAX_NOTE_BYTES = 40 * 1024 * 1024;
 const MAX_NOTE_TAGS = 100;
 
 interface NoteMetaRow {

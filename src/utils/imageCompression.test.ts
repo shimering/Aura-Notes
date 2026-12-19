@@ -14,12 +14,12 @@ describe('imageCompression', () => {
 
   describe('fitDimensions', () => {
     it('does not upscale images already within maxDimension', () => {
-      expect(fitDimensions(800, 600, 2048)).toEqual({ width: 800, height: 600, resized: false });
-      expect(fitDimensions(2048, 1024, 2048)).toEqual({ width: 2048, height: 1024, resized: false });
+      expect(fitDimensions(800, 600, 4096)).toEqual({ width: 800, height: 600, resized: false });
+      expect(fitDimensions(4096, 2048, 4096)).toEqual({ width: 4096, height: 2048, resized: false });
     });
 
     it('scales landscape and portrait images preserving aspect ratio', () => {
-      expect(fitDimensions(4096, 2048, 2048)).toEqual({ width: 2048, height: 1024, resized: true });
+      expect(fitDimensions(8192, 4096, 4096)).toEqual({ width: 4096, height: 2048, resized: true });
       expect(fitDimensions(1500, 3000, 1500)).toEqual({ width: 750, height: 1500, resized: true });
     });
   });
@@ -44,20 +44,20 @@ describe('imageCompression', () => {
       expect(result).toBe(gif);
     });
 
-    it('leaves images already under targetBytes untouched', async () => {
-      const small = new File([new Uint8Array(500 * 1024)], 'shot.png', { type: 'image/png' });
-      const result = await compressImageFile(small, { targetBytes: 1.5 * 1024 * 1024 });
-      expect(result).toBe(small);
+    it('leaves high-resolution images already under maxBytes untouched', async () => {
+      const photo = new File([new Uint8Array(8 * 1024 * 1024)], 'detail.png', { type: 'image/png' });
+      const result = await compressImageFile(photo, { maxBytes: 25 * 1024 * 1024 });
+      expect(result).toBe(photo);
     });
 
-    it('compresses oversized photos and updates type and extension', async () => {
+    it('compresses photos exceeding maxBytes and caps dimensions at 4096px', async () => {
       const close = vi.fn();
-      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4000, height: 3000, close })));
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 8000, height: 6000, close })));
 
       const drawImage = vi.fn();
       const clearRect = vi.fn();
       const toBlob = vi.fn((cb: BlobCallback, mimeType?: string) => {
-        cb(new Blob([new Uint8Array(400 * 1024)], { type: mimeType || 'image/jpeg' }));
+        cb(new Blob([new Uint8Array(3 * 1024 * 1024)], { type: mimeType || 'image/jpeg' }));
       });
       const fakeCanvas = {
         width: 0,
@@ -73,16 +73,15 @@ describe('imageCompression', () => {
 
       const bigPhoto = new File([new Uint8Array(6 * 1024 * 1024)], 'IMG_1234.JPG', { type: 'image/jpeg' });
       const result = await compressImageFile(bigPhoto, {
-        maxDimension: 2048,
-        targetBytes: 1.5 * 1024 * 1024,
+        maxBytes: 4 * 1024 * 1024,
       });
 
       expect(result).not.toBe(bigPhoto);
       expect(result.name).toBe('IMG_1234.jpg');
       expect(result.type).toBe('image/jpeg');
-      expect(result.size).toBe(400 * 1024);
-      expect(fakeCanvas.width).toBe(2048);
-      expect(fakeCanvas.height).toBe(1536);
+      expect(result.size).toBe(3 * 1024 * 1024);
+      expect(fakeCanvas.width).toBe(4096);
+      expect(fakeCanvas.height).toBe(3072);
       expect(close).toHaveBeenCalledTimes(1);
     });
 

@@ -240,9 +240,10 @@ canvas.ink-canvas {
   }
 }
 
+/* Avoid permanent will-change: transform so browsers do not rasterize the
+   paper at 1x and stretch cached bitmaps when zooming into high-res images. */
 .note-paper-scale {
   transform-origin: top left;
-  will-change: transform;
 }
 
 /* One A4 sheet of paper: crisp edge, soft lift, no layout border. */

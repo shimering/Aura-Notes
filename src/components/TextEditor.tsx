@@ -25,8 +25,8 @@ export interface TextEditorRef {
   /** The link under a client point, so a tap opens it outside edit mode. */
 }
 
-const MAX_FILE_MB = 10;
-const MAX_NOTE_MB = 15;
+const MAX_FILE_MB = 25;
+const MAX_NOTE_MB = 40;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 const MAX_NOTE_BYTES = MAX_NOTE_MB * 1024 * 1024;
 const pictureType = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;

@@ -6,10 +6,10 @@
  * allows users to drop large phone photos without hitting size errors.
  */
 
-export const DEFAULT_MAX_DIMENSION = 2048;
-export const DEFAULT_TARGET_BYTES = 1.5 * 1024 * 1024;
+export const DEFAULT_MAX_DIMENSION = 4096;
+export const DEFAULT_TARGET_BYTES = 25 * 1024 * 1024;
 const MIN_COMPRESS_BYTES = 256 * 1024;
-const QUALITY_STEPS = [0.85, 0.75, 0.65, 0.55, 0.45] as const;
+const QUALITY_STEPS = [0.95, 0.9, 0.85, 0.78, 0.7] as const;
 
 const COMPRESSIBLE_TYPE = /^image\/(?:png|jpeg|webp|avif|bmp)$/i;
 
@@ -121,10 +121,10 @@ function encodeCanvas(
  * Compresses an image File client-side before insertion.
  *
  * - Leaves animated GIFs and non-raster types untouched.
- * - Leaves images already at or below `targetBytes` (unless forced via `maxBytes`)
- *   untouched so small screenshots stay lossless.
- * - Scales down oversized dimensions (default max 2048px) and steps quality down
- *   until the result fits under `targetBytes` (or `maxBytes`).
+ * - Leaves images already at or below `targetBytes` / `maxBytes` untouched so
+ *   high-resolution photos stay at 100% original detail when zooming in.
+ * - Only when a file exceeds the limit, scales down oversized dimensions
+ *   (default max 4096px) and steps quality down gently until it fits.
  * - Always returns the original File if encoding fails or produces a larger file.
  */
 export async function compressImageFile(
@@ -134,10 +134,10 @@ export async function compressImageFile(
   if (!file.size || !COMPRESSIBLE_TYPE.test(file.type)) return file;
 
   const maxDimension = options.maxDimension ?? DEFAULT_MAX_DIMENSION;
-  const targetBytes = options.targetBytes ?? DEFAULT_TARGET_BYTES;
   const maxBytes = options.maxBytes ?? Infinity;
+  const targetBytes = options.targetBytes ?? (Number.isFinite(maxBytes) ? maxBytes : DEFAULT_TARGET_BYTES);
 
-  if (file.size <= Math.max(MIN_COMPRESS_BYTES, Math.min(targetBytes, maxBytes))) {
+  if (file.size <= Math.min(targetBytes, maxBytes) || file.size <= MIN_COMPRESS_BYTES) {
     return file;
   }
   if (typeof document === 'undefined') return file;
