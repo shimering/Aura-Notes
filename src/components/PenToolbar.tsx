@@ -1,6 +1,8 @@
+import type { WritingOptions } from '../utils/writing';
 import { DockHandle, DockSettings, FavoriteSwatches, SaveFavorite, type TabletTools } from './TabletTools';
 import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import {
+  Check,
   Pen,
   Feather,
   Highlighter,
@@ -72,6 +74,8 @@ interface PenToolbarProps {
   onOpenSPenMenu?: () => void;
   onToggleSPenLog?: () => void;
   lastWritingTool?: PenTool;
+  writing: WritingOptions;
+  onWritingChange: (options: WritingOptions) => void;
   selectMode?: SelectMode;
   onChangeSelectMode?: (mode: SelectMode) => void;
 }
@@ -219,6 +223,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
   onOpenSPenMenu,
   onToggleSPenLog,
   lastWritingTool,
+  writing, onWritingChange,
   selectMode = 'rect',
   onChangeSelectMode
 }) => {
@@ -232,6 +237,17 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
   const currentPalette = activeTool === 'highlighter' ? HIGHLIGHTER_PALETTE : INK_PALETTE;
   const isEraser = activeTool === 'eraser';
   const currentEraserWidth = eraserWidth ?? 24;
+
+  const writingSwitch = (key: keyof WritingOptions, label: string) => (
+    <button type="button" role="switch" aria-checked={writing[key]}
+      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-1 text-sm font-medium hover:bg-violet-500/10"
+      onClick={() => onWritingChange({ ...writing, [key]: !writing[key] })}>
+      {label}
+      <span aria-hidden="true" className={`flex h-6 w-10 shrink-0 rounded-full p-0.5 ${writing[key] ? 'justify-end bg-violet-600' : 'justify-start bg-slate-500'}`}>
+        <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+      </span>
+    </button>
+  );
 
   // A single panel at a time, dismissed by tapping elsewhere or pressing Escape.
   useEffect(() => {
@@ -286,11 +302,12 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
     };
   }, [openMenu, tablet, tools?.edge]);
 
-  // Land focus on the panel's first control, so a keyboard user reaching the
-  // trigger does not have to tab through the rest of the toolbar to get in.
+  // Start on the current choice when reopening a menu.
   useEffect(() => {
     if (!openMenu) return;
-    panelRef.current?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true });
+    const panel = panelRef.current;
+    const choice = panel?.querySelector<HTMLElement>('button[aria-pressed="true"]:not(:disabled)');
+    (choice ?? panel?.querySelector<HTMLElement>('button:not(:disabled), input'))?.focus({ preventScroll: true });
   }, [openMenu]);
 
   const toggleMenu = (menu: Exclude<ToolbarMenu, null>) =>
@@ -331,7 +348,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
                   : 'text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
               }`}
             >
-              {mode.icon}
+              {isSelected ? <Check size={16} aria-hidden="true" /> : mode.icon}
               <span>{mode.label}</span>
             </button>
           );
@@ -657,21 +674,22 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
                           : 'text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
                       }`}
                     >
-                      {mode.icon}
+                      {isSelected ? <Check size={16} aria-hidden="true" /> : mode.icon}
                       <span>{mode.label}</span>
                     </button>
                   );
                 })}
               </div>
+              {writingSwitch('enclosed', 'Lasso only enclosed ink')}
             </>
           )}
         </div>
       )}
 
       {openMenu === 'color' && (
-        <div ref={panelRef} id={panelId} className={`${PANEL} w-[232px]`} role="group" aria-label="Ink color">
+        <div ref={panelRef} id={panelId} className={`${PANEL} w-[276px]`} role="group" aria-label="Ink color">
           <MenuHeading>{activeTool === 'highlighter' ? 'Highlighter color' : 'Ink color'}</MenuHeading>
-          <div className="grid grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-5 gap-1">
             {currentPalette.map((item) => {
               const isSelected = color.toLowerCase() === item.hex.toLowerCase();
               return (
@@ -685,13 +703,15 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
                   title={item.name}
                   aria-label={item.name}
                   aria-pressed={isSelected}
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-90 ${
+                  className={`flex h-11 w-full items-center justify-center rounded-full border transition active:scale-90 ${
                     isSelected
                       ? 'border-violet-500 ring-2 ring-violet-500 ring-offset-2 ring-offset-white dark:ring-offset-gray-900'
                       : 'border-black/10 opacity-90 hover:scale-105 hover:opacity-100 dark:border-white/15'
                   }`}
                   style={{ backgroundColor: item.hex }}
-                />
+                >
+                  {isSelected && <Check aria-hidden="true" className="rounded-full bg-black/65 p-0.5 text-white" size={20} />}
+                </button>
               );
             })}
           </div>
@@ -702,7 +722,7 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
               value={color}
               onChange={(event) => onChangeColor(event.target.value)}
               title="Custom ink color"
-              className="h-8 w-10 cursor-pointer rounded-lg border-0 bg-transparent"
+              className="h-11 w-11 cursor-pointer rounded-lg border-0 bg-transparent"
             />
             <span className="font-mono text-[11px] uppercase text-ink-muted-light dark:text-ink-muted-dark">
               {color}
@@ -754,6 +774,16 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
             })}
           </div>
 
+          {(activeTool === 'pen' || activeTool === 'fountain') && (
+            <div className="mt-2 border-t border-slate-400/25 pt-1">
+              {writingSwitch('pressure', 'Pen pressure')}
+              {writingSwitch('smoothing', 'Smooth on lift')}
+              {writingSwitch('shapes', 'Snap shapes')}
+              <p className="px-1 pb-1 text-xs leading-4 text-ink-muted-light dark:text-ink-muted-dark">
+                Draw a line, oval, rectangle or triangle in one stroke, then lift your pen.
+              </p>
+            </div>
+          )}
           {isEraser && (
             <>
               <div className="my-2 h-px bg-surface-subtle-light dark:bg-surface-subtle-dark" />

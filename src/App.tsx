@@ -28,6 +28,7 @@ import { watchAccountChanges, watchVaultChanges } from './services/liveSyncServi
 import { Sidebar } from './components/Sidebar';
 import { TextEditor, TextEditorRef } from './components/TextEditor';
 import { InkCanvas, InkCanvasRef } from './components/InkCanvas';
+import { NoteTools } from './components/NoteTools';
 import { NotePageBar, PhonePagePicker } from './components/NotePageBar';
 import { ScribbleRecognitionModal } from './components/ScribbleRecognitionModal';
 import { InstallModal } from './components/InstallModal';
@@ -35,7 +36,7 @@ import { SyncModal } from './components/SyncModal';
 import { SettingsModal } from './components/SettingsModal';
 import { getNoteTemplate } from './utils/templates';
 import { plainTextToNoteHtml, sanitizeNoteHtml } from './utils/noteHtml';
-import { notePages, removeNotePage, updateNotePage } from './utils/notePages';
+import { notePages, removeNotePage, updateNotePage, movePage } from './utils/notePages';
 import { canMoveNoteUnder, getDescendantIds } from './utils/noteHierarchy';
 import { useKeyboardViewport } from './utils/useKeyboardViewport';
 
@@ -458,7 +459,10 @@ export default function App() {
 
   const activeNote = notes.find((n) => n.id === activeNoteId && !n.isFolder) || null;
   const pages = activeNote ? notePages(activeNote) : [];
-  const lastPage = activeNoteId ? pagePositions.get(activeNoteId) : undefined;
+  const [toolsOpen,setToolsOpen] = useState(false);
+  const [previewId,setPreviewId] = useState<string>();
+  const selectedPage = activeNoteId ? pagePositions.get(activeNoteId) : undefined;
+  const lastPage = previewId ?? selectedPage;
   const pageIndex = Math.max(0, pages.findIndex((page) => page.id === lastPage));
   const activePage = pages[pageIndex];
   const surfaceId = activeNote && activePage ? JSON.stringify([activeNote.id, activePage.id]) : '';
@@ -538,7 +542,7 @@ export default function App() {
   }, [scheduleSave]);
 
   const updateActivePage = (update: Partial<NotePageData>) => {
-    if (!activePage) return;
+    if (!activePage || previewId) return;
     updateActiveNote((current) => current.id === activeNoteId ? updateNotePage(current, activePage.id, update) : current);
   };
 
@@ -580,7 +584,7 @@ export default function App() {
   // Update Stylus Ink Strokes with timestamp
   const handleUpdateStrokes = (strokes: Stroke[]) => {
     markInkActivity();
-    updateActivePage({ inkStrokes: strokes });
+    updateActivePage({ inkStrokes: strokes, ...(activePage?.inkStrokes.length ? { recognizedText: undefined } : {}) });
   };
 
   // Map-chart arrows: kept with the page so they sync and reload with it.
@@ -594,6 +598,7 @@ export default function App() {
     lastLocalEditTimeRef.current = now;
     const template = getNoteTemplate(templateId);
     const validParent = parentId && notesRef.current.some((n) => n.id === parentId) ? parentId : undefined;
+    const source = templateId?.startsWith('custom:') ? notesRef.current.find(n=>n.isTemplate && n.id===templateId.slice(7)) : undefined;
     const newNote: Note = {
       id: `note-${now}-${Math.random().toString(36).substr(2, 6)}`,
       title: template.title || 'Untitled Note',
@@ -602,6 +607,8 @@ export default function App() {
       inkStrokes: [],
       tags: [...template.tags],
       color: template.color,
+      ...(source ? { ...structuredClone(source), id:crypto.randomUUID(), title:source.title+' copy',
+        parentId:validParent, isTemplate:false, pinned:false, linkedNoteIds:undefined } : {}),
       createdAt: now,
       updatedAt: now
     };
@@ -629,7 +636,12 @@ export default function App() {
   };
 
   // Select Note
-  const handleSelectNote = async (id: string) => {
+  const handleSelectNote = async (id: string, foundPage?: string) => {
+    if (foundPage) {
+      const positions = new Map(pagePositions).set(id,foundPage);
+      setPagePositions(positions);
+      void savePagePositions(positions);
+    }
     const target = notesRef.current.find((note) => note.id === id);
     if (target?.isFolder) return;
     activeNoteIdRef.current = id;
@@ -1067,7 +1079,8 @@ export default function App() {
     : syncError ? [CircleAlert, 'Sync failed'] as const
     : isSyncing ? [RefreshCw, 'Syncing'] as const
     : [Check, 'Saved on device'] as const;
-  const pageControls = { pages, pageIndex, onSelect: openPage, onAdd: addPage, onDelete: deletePage };
+  const pageControls = { pages, pageIndex, onSelect: openPage, onAdd: addPage, onDelete: deletePage,
+    onTools: () => { textEditorRef.current?.finishEditing(); setToolsOpen(true); } };
 
   return (
     <div className="h-full w-full flex flex-col bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark overflow-hidden font-sans select-none">
@@ -1204,6 +1217,7 @@ export default function App() {
               spenDoublePressOpensMenu={settings.spenDoublePressOpensMenu}
               background={activePage.inkBackground}
               onChangeBackground={handleUpdateBackground}
+              pdfImage={activePage.pdfImage}
               pageColor={activePage.pageColor}
               onPageColorChange={handleUpdatePageColor}
               pageLayout={activePage.pageLayout}
@@ -1229,6 +1243,20 @@ export default function App() {
         </main>
       </div>
 
+      {toolsOpen && activeNote && activePage && <NoteTools key={activeNote.id} note={activeNote} notes={notes}
+        pageId={pages.find(p=>p.id===selectedPage)?.id ?? pages[0].id}
+        close={()=>setToolsOpen(false)} select={openPage} open={handleSelectNote}
+        preview={id=>flushSync(()=>setPreviewId(id))}
+        index={()=>setIsScribbleModalOpen(true)}
+        update={patch=>updateActiveNote(current=>({...current,...patch}),activeNote.id)}
+        append={additions=>{
+          updateActiveNote(current=>({...current,extraPages:[...notePages(current).slice(1),...additions]}),activeNote.id);
+          openPage(additions[0].id);
+        }}
+        move={direction=>{
+          updateActiveNote(current=>movePage(current,activePage.id,direction));
+          openPage(activePage.id);
+        }} />}
       {/* Scribble to Text Recognition Modal */}
       {activePage && (
         <ScribbleRecognitionModal
@@ -1236,6 +1264,7 @@ export default function App() {
           onClose={() => setIsScribbleModalOpen(false)}
           strokes={activePage.inkStrokes || []}
           canvasElement={isScribbleModalOpen ? inkCanvasRef.current?.getCanvasElement() ?? null : null}
+          onIndex={recognizedText=>updateActivePage({recognizedText})}
           onInsertText={handleInsertScribbleText}
         />
       )}

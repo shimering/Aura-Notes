@@ -24,7 +24,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { NOTE_TEMPLATES } from '../utils/templates';
-import { notePages } from '../utils/notePages';
+import { findPage } from '../utils/noteTools';
+import { SmartFolders } from './SmartFolders';
 import {
   buildNoteTree,
   canMoveNoteUnder,
@@ -44,7 +45,7 @@ type PendingFolderPrompt = { columnIndex: number } & (
 interface SidebarProps {
   notes: Note[];
   activeNoteId: string | null;
-  onSelectNote: (id: string) => void;
+  onSelectNote: (id: string, pageId?: string) => void;
   onCreateNote: (templateId?: string, parentId?: string) => void;
   onDeleteNote: (id: string) => void;
   onTogglePin: (id: string) => void;
@@ -268,11 +269,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const matchesSearch =
       !query ||
       note.title.toLowerCase().includes(query) ||
-      notePages(note).some(
-        (page) =>
-          page.content.toLowerCase().includes(query) ||
-          (page.recognizedText || '').toLowerCase().includes(query)
-      );
+      note.tags.some(tag=>tag.toLowerCase().includes(query)) ||
+      Boolean(findPage(note,query));
     const matchesTag = selectedTag ? note.tags?.includes(selectedTag) : true;
     return matchesSearch && matchesTag;
   });
@@ -665,7 +663,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           listPosition.current = listRef.current?.scrollTop ?? 0;
           returnToNote.current = event.currentTarget;
         }
-        onSelectNote(note.id);
+        onSelectNote(note.id,findPage(note,query));
       }
     };
 
@@ -1015,7 +1013,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <p className="px-2 py-1 text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
                       New from template
                     </p>
-                    {NOTE_TEMPLATES.map((template) => (
+                    {[...notes.filter(n=>n.isTemplate&&!n.isFolder).map(n=>({id:'custom:'+n.id,name:n.title,description:'From your notes'})),...NOTE_TEMPLATES].map((template) => (
                       <button
                         key={template.id}
                         role={isPhone ? undefined : 'menuitem'}
@@ -1055,6 +1053,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Search Bar */}
           <div className="notes-list-search p-3">
+            <SmartFolders query={searchQuery} tag={selectedTag} apply={(q,t)=>{setSearchQuery(q);setSelectedTag(t);}}/>
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
               <input

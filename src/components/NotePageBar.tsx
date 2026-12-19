@@ -1,5 +1,5 @@
 import { useId, useRef } from 'react';
-import { Check, ChevronLeft, ChevronRight, Files, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Files, Bookmark, Plus, Trash2, X } from 'lucide-react';
 import type { NotePage } from '../types/note';
 
 interface NotePageBarProps {
@@ -7,10 +7,11 @@ interface NotePageBarProps {
   pageIndex: number;
   onSelect: (pageId: string) => void;
   onAdd: () => void;
+  onTools?: () => void;
   onDelete: () => void;
 }
 
-export function NotePageBar({ pages, pageIndex, onSelect, onAdd, onDelete }: NotePageBarProps) {
+export function NotePageBar({ pages, pageIndex, onSelect, onAdd, onDelete, onTools }: NotePageBarProps) {
   return (
     <nav className="note-page-bar" aria-label="Note pages" data-ink-ui="page-controls">
       <span className="note-page-bar-label" aria-hidden="true">Pages</span>
@@ -24,6 +25,7 @@ export function NotePageBar({ pages, pageIndex, onSelect, onAdd, onDelete }: Not
           onClick={() => onSelect(pages[pageIndex + 1].id)}><ChevronRight size={15} /></button>
       </div>
       <div className="note-page-actions">
+        <button type="button" aria-label="Note tools" onClick={onTools}><Files size={16}/> Tools</button>
         <button type="button" className="note-page-add" aria-label="Add page" title="Add page"
           onClick={onAdd}><Plus size={15} /> Add</button>
         <button type="button" aria-label="Delete page" title="Delete page" disabled={pages.length <= 1}
@@ -33,7 +35,7 @@ export function NotePageBar({ pages, pageIndex, onSelect, onAdd, onDelete }: Not
   );
 }
 
-export function PhonePagePicker({ pages, pageIndex, onSelect, onAdd, onDelete }: NotePageBarProps) {
+export function PhonePagePicker({ pages, pageIndex, onSelect, onAdd, onDelete, onTools }: NotePageBarProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -60,10 +62,12 @@ export function PhonePagePicker({ pages, pageIndex, onSelect, onAdd, onDelete }:
                 <button type="button" aria-current={index === pageIndex ? 'page' : undefined} onClick={() => {
                   onSelect(id);
                   dialog.current?.close();
-                }}>Page {index + 1}{index === pageIndex && <Check size={17} aria-hidden="true" />}</button>
+                }}>{pages[index].bookmarked && <Bookmark size={15} aria-hidden="true"/>}Page {index + 1}{index === pageIndex && <Check size={17} aria-hidden="true" />}</button>
               </li>
             ))}
           </ol>
+          <button type="button" className="phone-editor-action" aria-label="Note tools"
+            onClick={()=>{dialog.current?.close();onTools?.();}}><Files size={17}/> PDF, summaries and links</button>
           <footer>
             <button type="button" className="phone-editor-action phone-page-add" onClick={() => {
               onAdd();

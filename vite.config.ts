@@ -271,7 +271,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,ico,woff2}'],
         // Never answer auth or API routes from the offline shell: sign-in, OAuth
         // callbacks and session checks must reach the Worker.
         navigateFallbackDenylist: [/^\/auth\//, /^\/api\//],

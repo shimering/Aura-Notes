@@ -100,6 +100,21 @@ async function checkDrawingMenus(page, button, width, height) {
       await page.waitForTimeout(220);
       const anchor = await trigger.boundingBox();
       const popup = await menu.boundingBox();
+      if (name === 'Ink color' || name === 'Pen size') {
+        const small = await menu.locator('button').evaluateAll(buttons => buttons.filter(b =>
+          b.offsetWidth < 44 || b.offsetHeight < 44).map(b => b.title || b.innerText));
+        assert.deepEqual(small, [], name + ' touch targets');
+      }
+      if (name === 'Pen size' && edge === 'top') {
+        for (const label of ['Pen pressure', 'Smooth on lift', 'Snap shapes']) {
+          const toggle = menu.getByRole('switch', { name: label });
+          const initial = await toggle.getAttribute('aria-checked');
+          await toggle.tap();
+          assert.notEqual(await toggle.getAttribute('aria-checked'), initial);
+          await toggle.tap();
+          assert.equal(await toggle.getAttribute('aria-checked'), initial);
+        }
+      }
       const vertical = edge === 'left' || edge === 'right';
       const axis = vertical ? 'y' : 'x';
       const size = vertical ? 'height' : 'width';

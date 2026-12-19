@@ -1056,3 +1056,39 @@ it('defaults stylus-only on (single finger pans, no ink) and draws with 1 finger
   fireTwo('touchend', []);
   expect(onChangeStrokes).not.toHaveBeenCalled();
 });
+
+it('keeps an Android pen dot without adding hover or finger marks', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android 17');
+  const canvas = container.querySelector('.ink-canvas')!;
+  pointer(canvas, 'pointermove', 15, 10, 'pen');
+  pointer(canvas, 'pointerdown', 20, 20, 'pen', 1);
+  pointer(canvas, 'pointerup', 20, 20, 'pen');
+  pointer(canvas, 'pointermove', 25, 20, 'pen');
+  pointer(canvas, 'pointerdown', 30, 20);
+  pointer(canvas, 'pointerup', 30, 20);
+  expect(onChangeStrokes).toHaveBeenCalledTimes(1);
+  expect(onChangeStrokes.mock.lastCall?.[0][0].points).toHaveLength(1);
+});
+
+it('stores a snapped line with constant pressure as one undoable stroke', () => {
+  localStorage.setItem('aura.writing', JSON.stringify({ pressure: false, shapes: true }));
+  try {
+    act(() => root.render(<InkCanvas key="line" noteId="line" isTablet defaultTool="pen" strokes={[]}
+      onChangeStrokes={onChangeStrokes} onScribbleToText={() => {}} />));
+    const canvas = container.querySelector('.ink-canvas')!;
+    for (const [type,x,y,pressure] of [
+      ['pointerdown',10,10,.2], ['pointermove',50,12,.6], ['pointermove',110,10,.9], ['pointerup',110,10,0]
+    ] as const) {
+      const event = new MouseEvent(type, { bubbles:true, clientX:x, clientY:y, buttons:pressure ? 1 : 0 });
+      Object.assign(event, { pointerId:1, pointerType:'pen', isPrimary:true, pressure });
+      act(() => canvas.dispatchEvent(event));
+    }
+    expect(onChangeStrokes.mock.lastCall?.[0][0].points).toMatchObject([
+      { x:10, y:10, pressure:.5 }, { x:110, y:10, pressure:.5 }
+    ]);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Undo stroke"]')!.click());
+    expect(onChangeStrokes.mock.lastCall?.[0]).toEqual([]);
+  } finally {
+    localStorage.removeItem('aura.writing');
+  }
+});

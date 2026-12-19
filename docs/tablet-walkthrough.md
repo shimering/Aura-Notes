@@ -113,6 +113,47 @@ Toolbar checks covered left docking in light mode and right docking in dark mode
 
 **Done when** — A user can find a note, write, correct a stroke, type, switch pages and return to the note without clipped controls or losing their place.
 
+### Phase 6 — Handwriting controls
+
+In Draw, choose Ballpoint or Fountain pen and open **Pen size**. These settings apply to new ink on this device. Existing notes keep their original strokes.
+
+- **Pen pressure** starts on. Turn it off for even line weight.
+- **Smooth on lift** reduces small deviations when you lift the pen. Endpoints stay fixed.
+- **Snap shapes** straightens long lines and recognizes ovals, rectangles and triangles. Draw each shape in one stroke and finish near the start for closed shapes. Leave it off for ordinary handwriting. A converted shape undoes as one stroke.
+- Tap **Select** again to open the shape menu. Enable **Lasso only enclosed ink** to skip strokes crossing the lasso boundary. Groups still select together.
+
+### Local verification · 19 December 2026
+
+On a Galaxy Tab S10+ (SM-X820, Android 17, Chrome 158, landscape 1400 × 731), automated touch input zoomed the page from 100% to 136% and scrolled without adding ink. An injected pen stroke enabled Undo. Samsung Keyboard opened in Type, the editor accepted “Tab test”, and Draw restored the full viewport. These checks used the local Chrome preview before the final menu focus and sizing adjustments.
+
+Chrome automation passed 10 Draw → Type cycles per layout at 820 × 1180, 1180 × 820, 1280 × 613 and 640 × 600. The checks covered retained ink, caret placement, note and page switching, all four toolbar edges, pen settings and color targets. The separate viewport audit reported no clipped, unnamed or undersized controls in its 16 sampled views.
+
+Physical S Pen pressure, palm rejection, barrel erasing, Android portrait and split screen, installed-app reopening, VoiceOver and TalkBack still need hands-on checks.
+
+### Phase 7 — PDF annotation and page management
+
+Tap the page counter, then **PDF, summaries and links**. On desktop use **Tools** in the page bar.
+
+1. In **Document**, choose a PDF and optionally enter a range such as `2-4, 7`. **Import pages** appends the selected pages to the current note. Existing pages stay in place. Import a smaller range if the note would exceed 40 MB.
+2. Write, highlight or type over a page. Imported pages use fixed images. The original file remains separate. Use **Insert → PDF** to attach an original instead.
+3. Return to **Document** to bookmark the current page or move it earlier or later. Tap a bookmark to jump to its page.
+4. Select **All pages** or **Current page**, tap **Prepare PDF**, then **Download PDF**. The export contains flattened images of the pages and annotations. Keep the Aura note for editable ink and the source PDF for selectable text, forms and links.
+
+### Phase 8 — Search handwriting and summarize
+
+- Open **Summary → Recognize handwriting** on a page with ink. Review and correct the transcript, then choose **Save for search and keep ink**. Run recognition again after editing the ink. Local English recognition needs a language download on first use.
+- Search in the notes drawer. Opening a result jumps to the first matching page. The index includes typed text, saved handwriting transcripts and extractable PDF text. Image-only scans have no embedded text.
+- Choose a page or the entire note under **Summary**. **Local highlights** selects up to five passages on the device. Review the result and copy it or add a summary page.
+- **Send text and summarize** sends the selected text to Google Gemini. **Send ink to Gemini** sends the handwriting image. Both require your own key. The handwriting settings store that key on the device.
+
+### Phase 9 — Organize and reuse notes
+
+- Enter a search or pick a tag. Open **Smart folders** at the end of the search field, name the filter and save it. Saved filters are local to this browser and account. Removing one leaves the notes intact.
+- In **Links**, find another note by title. Open it from either note using the outgoing link or the backlink.
+- Enable **Show in templates** in **Links**. Choose the source from the menu beside **New note** to copy its current pages and tags. Edits to the copy leave the source unchanged.
+
+Run `node workspace-check.cjs` after building with Playwright and Chrome available. The isolated check creates its own sample PDF and notes, then verifies import, ink, page order, bookmark state, summary, links, export pixels, smart folders, search and template copies.
+
 ## Release checklist
 
 - [ ] Run `npm test` and `npm run build` on the candidate revision.

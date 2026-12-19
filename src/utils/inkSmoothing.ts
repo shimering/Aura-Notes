@@ -1,4 +1,5 @@
 import { Stroke, StrokePoint } from '../types/note';
+import { distanceToSegmentSquared } from './inkSelection';
 
 /**
  * Calculates dynamic stroke width from pressure and tool settings.
@@ -193,16 +194,19 @@ export function getStrokesBoundingBox(strokes: Stroke[]): {
 }
 
 /**
- * Checks if a point (px, py) is within radius of any point of a stroke.
+ * Include long edges between samples, especially snapped lines and boxes.
  */
 export function isPointNearStroke(stroke: Stroke, px: number, py: number, radius: number = 24): boolean {
   const r2 = radius * radius;
-  for (const pt of stroke.points) {
+  const point = { x: px, y: py };
+  for (let i = 0; i < stroke.points.length; i++) {
+    const pt = stroke.points[i];
     const dx = pt.x - px;
     const dy = pt.y - py;
     if (dx * dx + dy * dy <= r2) {
       return true;
     }
+    if (i && distanceToSegmentSquared(point, stroke.points[i-1], pt) <= r2) return true;
   }
   return false;
 }

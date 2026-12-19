@@ -21,6 +21,7 @@ interface ScribbleRecognitionModalProps {
   onClose: () => void;
   strokes: Stroke[];
   canvasElement: HTMLCanvasElement | null;
+  onIndex?: (text: string) => void;
   onInsertText: (text: string, clearStrokes: boolean) => void;
 }
 
@@ -29,21 +30,21 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
   onClose,
   strokes,
   canvasElement,
-  onInsertText
+  onIndex, onInsertText
 }) => {
   const [recognizedText, setRecognizedText] = useState('');
   const [statusMessage, setStatusMessage] = useState('Initializing...');
   const [progress, setProgress] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [clearStrokesAfter, setClearStrokesAfter] = useState(true);
+  const [clearStrokesAfter, setClearStrokesAfter] = useState(false);
   const [geminiKey, setGeminiKey] = useState(() => {
     return localStorage.getItem('aura_gemini_api_key') || '';
   });
   const [showSettings, setShowSettings] = useState(false);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
 
-  const startRecognition = async () => {
+  const startRecognition = async (cloud=false) => {
     if (!canvasElement || strokes.length === 0) return;
 
     setIsLoading(true);
@@ -57,14 +58,14 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
       setPreviewDataUrl(preprocessed.toDataURL('image/png'));
 
       const result = await recognizeHandwriting(preprocessed, {
-        geminiApiKey: geminiKey.trim(),
+        geminiApiKey: cloud ? geminiKey.trim() : undefined,
         onProgress: (p, msg) => {
           setProgress(p);
           setStatusMessage(msg);
         }
       });
 
-      setRecognizedText(result.text || '(No text detected in strokes)');
+      setRecognizedText(result.text || '');
       setStatusMessage(result.source === 'gemini' ? 'Transcribed with Gemini AI' : 'Recognized with Offline OCR');
     } catch (err: any) {
       console.error(err);
@@ -180,6 +181,9 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
             />
           </div>
 
+          {onIndex && <button disabled={isLoading || !recognizedText.trim()} className="min-h-11 text-sm font-semibold text-violet-600 dark:text-violet-300 disabled:opacity-40"
+            onClick={() => { onIndex(recognizedText.trim()); onClose(); }}>Save for search and keep ink</button>}
+
           {/* Clear canvas after insert option */}
           <label className="flex items-center gap-2 cursor-pointer text-xs text-ink-light dark:text-ink-dark select-none">
             <input
@@ -205,7 +209,7 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
             {showSettings && (
               <div className="mt-2.5 p-3 rounded-2xl bg-surface-subtle-light dark:bg-surface-subtle-dark space-y-2 text-xs">
                 <p className="text-ink-muted-light dark:text-ink-muted-dark leading-relaxed">
-                  By default, recognition runs completely offline via Tesseract.js. For complex handwriting, formulas, or markdown transcription, provide a Gemini API Key:
+                  Local recognition downloads English language data on first use. Gemini receives an image of the ink when you choose Send ink. Your key is stored on this device.
                 </p>
                 <input
                   type="password"
@@ -214,6 +218,8 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
                   onChange={(e) => handleSaveGeminiKey(e.target.value)}
                   className="w-full p-2.5 rounded-xl bg-surface-light dark:bg-surface-dark border border-black/10 dark:border-white/10 outline-none focus:ring-1 focus:ring-violet-500 font-mono text-xs"
                 />
+                <button className="min-h-11 font-semibold" disabled={!geminiKey.trim() || isLoading}
+                  onClick={()=>void startRecognition(true)}>Send ink to Gemini</button>
               </div>
             )}
           </div>
@@ -231,7 +237,7 @@ export const ScribbleRecognitionModal: React.FC<ScribbleRecognitionModalProps> =
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
             <button
-              onClick={startRecognition}
+              onClick={()=>void startRecognition()}
               disabled={isLoading}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark text-ink-light dark:text-ink-dark transition disabled:opacity-40"
             >

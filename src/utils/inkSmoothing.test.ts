@@ -3,6 +3,12 @@ import { getStrokesBoundingBox, getPressureWidth, eraseStrokesNearPoint, eraseSt
 import { Stroke } from '../types/note';
 
 describe('Ink Smoothing & Bounding Box', () => {
+  it('erases a snapped edge between its distant endpoints', () => {
+    const line: Stroke = { id: 'line', tool: 'pen', width: 2, color: '#000',
+      points: [0, 200].map(x => ({x, y: 20, pressure: .5, time: x})) };
+    expect(eraseStrokesNearPoint([line], 100, 20, 8).remaining).toEqual([]);
+    expect(eraseStrokesNearPoint([line], 100, 40, 8).remaining).toEqual([line]);
+  });
   it.each(['pen', 'fountain', 'highlighter'] as const)('paints identical %s curves across frame boundaries and reload', (tool) => {
     const paint = (batches: number[]) => {
       const commands: number[][] = [];

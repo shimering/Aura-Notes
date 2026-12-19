@@ -453,7 +453,7 @@ function strokeHitsPolygon(stroke: Stroke, polygon: Point[]): boolean {
  * Ids of every stroke the marquee touches. A stroke counts when any part of it
  * falls inside the region, so half-covered drawings are selected whole.
  */
-export function selectStrokeIds(strokes: Stroke[], marquee: MarqueeGeometry): string[] {
+export function selectStrokeIds(strokes: Stroke[], marquee: MarqueeGeometry, enclosed = false): string[] {
   const minX = Math.min(marquee.start.x, marquee.end.x);
   const minY = Math.min(marquee.start.y, marquee.end.y);
   const maxX = Math.max(marquee.start.x, marquee.end.x);
@@ -469,6 +469,11 @@ export function selectStrokeIds(strokes: Stroke[], marquee: MarqueeGeometry): st
     if (stroke.tool === 'eraser') return false;
     if (marquee.mode === 'lasso') {
       const polygon = marquee.points && marquee.points.length >= 3 ? marquee.points : null;
+      if (enclosed) {
+        if (!polygon || !stroke.points.length) return false;
+        return stroke.points.every((p, i, path) => pointInPolygon(p, polygon) &&
+          (!i || !polygon.some((q, j) => segmentsIntersect(path[i-1], p, q, polygon[(j+1)%polygon.length]))));
+      }
       if (!polygon) return strokeHitsRect(stroke, rect);
       return strokeHitsPolygon(stroke, polygon);
     }
@@ -488,7 +493,7 @@ export function selectStrokeIds(strokes: Stroke[], marquee: MarqueeGeometry): st
 }
 
 /** Squared distance from `point` to the segment a→b. */
-function distanceToSegmentSquared(point: Point, a: Point, b: Point): number {
+export function distanceToSegmentSquared(point: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lengthSquared = dx * dx + dy * dy;

@@ -44,6 +44,11 @@ function isArrow(value: unknown): boolean {
 function isPageData(value: Record<string, unknown>): value is Record<string, unknown> & NotePageData {
   return typeof value.content === 'string'
     && Array.isArray(value.inkStrokes) && value.inkStrokes.every(isStroke)
+    && (value.pdfImage === undefined || (typeof value.pdfImage === 'string' && /^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(value.pdfImage)))
+    && (value.pdfText === undefined || typeof value.pdfText === 'string')
+    && (value.bookmarked === undefined || typeof value.bookmarked === 'boolean')
+    && (value.linkedNoteIds === undefined || (Array.isArray(value.linkedNoteIds) && value.linkedNoteIds.every(id => typeof id === 'string')))
+    && (value.isTemplate === undefined || typeof value.isTemplate === 'boolean')
     && (value.recognizedText === undefined || typeof value.recognizedText === 'string')
     && (value.inkBackground === undefined || value.inkBackground === 'none'
       || value.inkBackground === 'ruled' || value.inkBackground === 'grid' || value.inkBackground === 'dotted')

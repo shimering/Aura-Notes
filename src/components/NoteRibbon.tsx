@@ -46,6 +46,7 @@ interface NoteRibbonProps {
   textActive: boolean;
   drawRequest: number;
   drawingTools: ReactNode;
+  fixedPaper?: boolean;
   orientation: PageLayout;
   background: InkBackground;
   /** Surface colour of the note sheet or the endless canvas. */
@@ -62,7 +63,7 @@ interface NoteRibbonProps {
 export function NoteRibbon({
   editor, isPhone = false, isTablet = false, tabletTabs, enableText, onFocusText, onFinishText, onStartDrawing, onFitWidth, onZoom,
   onInsertTextBox, onInsertTable, onInsertPicture, onScanDocument, arrowMode, onArrowMode, textActive, drawRequest, drawingTools,
-  orientation, background, pageColor, onOrientationChange, onBackgroundChange, onPageColorChange,
+  fixedPaper, orientation, background, pageColor, onOrientationChange, onBackgroundChange, onPageColorChange,
   selection, keyboardOpen = false, textEditing = false, viewport,
 }: NoteRibbonProps) {
   const id = useId();
@@ -403,7 +404,10 @@ export function NoteRibbon({
           </div>
           </>
         )}
-        {tab === 'Page Layout' && (
+        {tab === 'Page Layout' && fixedPaper && (
+          <div className="ribbon-groups items-center px-4 text-sm">PDF pages keep their original layout.</div>
+        )}
+        {tab === 'Page Layout' && !fixedPaper && (
           <div className="ribbon-groups">
             <div className="ribbon-group">
               <div className="ribbon-row">

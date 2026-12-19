@@ -105,6 +105,9 @@ export interface NotePageData {
   layerOrder?: string[];
   /** Map-chart arrows drawn over the text objects. */
   arrows?: NoteArrow[];
+  pdfImage?: string;
+  pdfText?: string;
+  bookmarked?: boolean;
   recognizedText?: string; // OCR'd handwriting, included in search
 }
 
@@ -119,6 +122,8 @@ export interface Note extends NotePageData {
   parentId?: string;
   /** When true, this entry is a folder grouping child notes/subfolders rather than a writable note. */
   isFolder?: boolean;
+  linkedNoteIds?: string[];
+  isTemplate?: boolean;
   firstPageId?: string;
   extraPages?: NotePage[];
   tags: string[];

@@ -32,7 +32,7 @@ export function preprocessCanvasForOCR(
   bbox?: { minX: number; minY: number; maxX: number; maxY: number } | null
 ): HTMLCanvasElement {
   const outputCanvas = document.createElement('canvas');
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Number(sourceCanvas.dataset?.inkScale) || window.devicePixelRatio || 1;
 
   let sx = 0;
   let sy = 0;

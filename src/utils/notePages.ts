@@ -1,7 +1,7 @@
 import type { Note, NotePage, NotePageData } from '../types/note';
 
-function pageData({ content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText }: NotePageData): NotePageData {
-  return { content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText };
+function pageData({ content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText, pdfImage, pdfText, bookmarked }: NotePageData): NotePageData {
+  return { content, inkStrokes, inkPreviewUrl, inkBackground, pageColor, pageLayout, textLayout, arrows, layerOrder, recognizedText, pdfImage, pdfText, bookmarked };
 }
 
 export function notePages(note: Note): NotePage[] {
@@ -29,4 +29,14 @@ export function removeNotePage(note: Note, pageId: string): Note {
   const [first, ...extraPages] = pages;
   return { ...note, ...pageData(first), firstPageId: first.id === note.id ? undefined : first.id,
     extraPages: extraPages.length ? extraPages : undefined };
+}
+
+export function movePage(note: Note, pageId: string, direction: number): Note {
+  const pages = notePages(note);
+  const index = pages.findIndex(p => p.id === pageId);
+  const next = index + direction;
+  if (index < 0 || !pages[next]) return note;
+  [pages[index], pages[next]] = [pages[next], pages[index]];
+  const [first, ...extraPages] = pages;
+  return { ...note, ...pageData(first), firstPageId: first.id, extraPages };
 }

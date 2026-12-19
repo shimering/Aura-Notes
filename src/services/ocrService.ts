@@ -1,4 +1,5 @@
 import { createWorker, Worker } from 'tesseract.js';
+import { geminiEndpoint } from './gemini';
 import { cleanRecognizedText } from '../utils/imagePreprocessing';
 
 let cachedWorker: Worker | null = null;
@@ -54,11 +55,11 @@ export async function recognizeHandwriting(
       const dataUrl = canvas.toDataURL('image/png');
       const base64Data = dataUrl.replace(/^data:image\/(png|jpeg);base64,/, '');
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiApiKey}`,
+      const {url, headers} = await geminiEndpoint(geminiApiKey);
+      const response = await fetch(url,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             contents: [
               {

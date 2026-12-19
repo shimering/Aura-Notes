@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef } from 'react';
 import { flushSync } from 'react-dom';
+import { loadWriting, refineInk } from '../utils/writing';
 import { Stroke, StrokePoint, PenTool, InkBackground, EraserMode, SelectMode, TextBlockLayout, PageLayout, NoteArrow, ArrowKind } from '../types/note';
 import { renderStroke, renderStrokeSegments, eraseStrokesNearPoint, eraseStrokesPartial } from '../utils/inkSmoothing';
 import { elementRank, inkRank, layerRanks, paintOrderedInk, stepLayers, type LayerItem } from '../utils/pageLayers';
@@ -110,6 +111,7 @@ interface InkCanvasProps {
   background?: InkBackground;
   onChangeBackground?: (background: InkBackground) => void;
   /** Page surface colour; undefined keeps the default paper (A4) or desk (canvas). */
+  pdfImage?: string;
   pageColor?: string;
   onPageColorChange?: (color?: string) => void;
   /** A4 orientation of the note sheet. */
@@ -284,6 +286,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   textEditor,
   background = 'none',
   onChangeBackground,
+  pdfImage,
   pageColor,
   onPageColorChange,
   pageLayout = 'portrait',
@@ -349,6 +352,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const [penColor, setPenColor] = useState<string>(defaultColor || (isDarkMode ? '#ffffff' : '#1e293b'));
   /** A tinted sheet stays pastel for dark ink and deepens for light ink. */
   const tintTone: 'light' | 'dark' | undefined = pageColor ? (isLightInk(penColor) ? 'dark' : 'light') : undefined;
+  const [writing, setWriting] = useState(loadWriting);
+  const penDot = useRef(false);
   const [penWidth, setPenWidth] = useState<number>(defaultWidth);
   const [eraserWidth, setEraserWidth] = useState<number>(defaultEraserWidth);
   const [eraserMode, setEraserMode] = useState<EraserMode>(defaultEraserMode);
@@ -885,20 +890,22 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   }, []);
 
   // OCR needs ink from every depth, without the interleaved pictures and text.
-  const inkSnapshot = () => {
+  const inkSnapshot = (forRecognition=false) => {
     const canvas = canvasRef.current;
-    if (!canvas || !layers.size) return canvas;
+    if (!canvas || (!forRecognition && !layers.size)) return canvas;
     const copy = document.createElement('canvas');
     copy.width = canvas.width;
     copy.height = canvas.height;
     const ctx = copy.getContext('2d');
-    if (ctx) for (const stroke of strokesRef.current) renderStroke(ctx, displayStroke(stroke), renderScaleRef.current || 1);
+    copy.dataset.inkScale = String(renderScaleRef.current || 1);
+    if (ctx) for (const stroke of strokesRef.current) renderStroke(ctx,
+      forRecognition ? { ...stroke, color:'#000000' } : displayStroke(stroke), renderScaleRef.current || 1);
     return copy;
   };
 
   // Expose methods for OCR engine
   useImperativeHandle(ref, () => ({
-    getCanvasElement: inkSnapshot,
+    getCanvasElement: () => inkSnapshot(true),
     exportImageData: () => {
       const canvas = inkSnapshot();
       if (!canvas) return null;
@@ -1052,14 +1059,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if (!stroke) return;
     cancelInkFrame();
     // A quick letter may end before the requested frame runs.
-    const keep = stroke.points.length > 1 || isAppleTablet;
-    if (keep) paintInk(true);
+    const keep = stroke.points.length > 1 || isAppleTablet || penDot.current;
+    const points = keep && stroke.tool !== 'highlighter' ? refineInk(stroke.points, writing) : stroke.points;
+    const unchanged = points === stroke.points;
+    if (keep && unchanged) paintInk(true);
     currentStrokeRef.current = null;
     nextSegment.current = 0;
     if (keep) {
-      commitStrokes([...strokesRef.current, stroke], true);
+      commitStrokes([...strokesRef.current, unchanged ? stroke : { ...stroke, points }], unchanged);
     }
-  }, [commitStrokes, finishEraserDragPreview, cancelInkFrame, paintInk, isAppleTablet]);
+  }, [commitStrokes, finishEraserDragPreview, cancelInkFrame, paintInk, isAppleTablet, writing]);
 
   /**
    * Drops whatever drag is open without committing it. A second finger landing
@@ -1824,7 +1833,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const tool = selectedToolRef.current === 'eraser' ? lastWritingToolRef.current : selectedToolRef.current;
     return {
       id: `stroke-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-      points: [startPoint],
+      points: [writing.pressure || tool === 'highlighter' ? startPoint : { ...startPoint, pressure: 0.5 }],
       color: penColor,
       width: penWidth,
       tool,
@@ -2396,7 +2405,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
 
     const strokes = strokesRef.current;
-    const ids = new Set(selectStrokeIds(strokes, geometry));
+    const ids = new Set(selectStrokeIds(strokes, geometry, writing.enclosed));
     const groups = new Set(strokes.filter((stroke) => ids.has(stroke.id)).map(inkObjectKey));
     const layer = textLayerRef.current;
     const boxes = layer ? getTextBoxes().filter((box) =>
@@ -2746,6 +2755,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     } else {
       isEraserDrawingRef.current = false;
       nextSegment.current = 0;
+      penDot.current = pen && e.pressure > 0;
       currentStrokeRef.current = buildInkStroke(startPoint);
     }
   };
@@ -2824,6 +2834,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         isEraserDrawingRef.current = true;
         previewStrokesRef.current = strokesRef.current;
       } else if (!isEraserNow && !currentStrokeRef.current && selectedToolRef.current !== 'text') {
+        penDot.current = false;
         currentStrokeRef.current = buildInkStroke(getCanvasPoint(e));
         return;
       }
@@ -2864,7 +2875,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       currentStrokeRef.current.points.push({
         x: point.x,
         y: point.y,
-        pressure,
+        pressure: writing.pressure || currentStrokeRef.current.tool === 'highlighter' ? pressure : 0.5,
         time: Date.now()
       });
     }
@@ -3320,6 +3331,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       onOpenSPenMenu={() => openQuickMenu(null)}
       onToggleSPenLog={toggleSpenLog}
       lastWritingTool={lastWritingToolRef.current}
+      writing={writing}
+      onWritingChange={options => {
+        setWriting(options);
+        try { localStorage.setItem('aura.writing', JSON.stringify(options)); } catch { /* Session only */ }
+      }}
       selectMode={selectMode}
       onChangeSelectMode={setSelectMode}
     />
@@ -3376,6 +3392,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             onArrowMode={toggleArrowMode}
             drawingTools={drawingTools}
             drawRequest={drawRequest}
+            fixedPaper={!!pdfImage}
             orientation={pageLayout}
             background={background}
             pageColor={pageColor}
@@ -3457,6 +3474,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                     ...(pageColor ? { '--page-color': pageColor } as React.CSSProperties : {})
                   }}
                 >
+                  {pdfImage && <img src={pdfImage} alt="" draggable={false} className="absolute top-0 left-0 w-full pointer-events-none"
+                    style={{height: pageSize.height, objectFit:'contain', zIndex:-20}} />}
                   <div ref={orderedInkRef} className="contents pointer-events-none" aria-hidden="true" />
                   <canvas
                     ref={backCanvasRef}
