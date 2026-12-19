@@ -36,8 +36,12 @@ import { SettingsModal } from './components/SettingsModal';
 import { getNoteTemplate } from './utils/templates';
 import { plainTextToNoteHtml, sanitizeNoteHtml } from './utils/noteHtml';
 import { notePages, removeNotePage, updateNotePage } from './utils/notePages';
-import { canMoveNoteUnder } from './utils/noteHierarchy';
+import { canMoveNoteUnder, getDescendantIds } from './utils/noteHierarchy';
 import { useKeyboardViewport } from './utils/useKeyboardViewport';
+
+function firstWritableNoteId(list: readonly Note[]): string | null {
+  return list.find((note) => !note.isFolder)?.id ?? null;
+}
 
 function mergeSyncResult(
   before: Note[], current: Note[], synced: Note[], deleted: ReadonlySet<string>
@@ -191,8 +195,8 @@ export default function App() {
       await applyNoteChanges(mergedResult.filter((note) => !unchanged.has(note)), deleted);
 
       // If the active note was deleted on another device, fall back gracefully.
-      if (!mergedResult.some((n) => n.id === activeNoteIdRef.current)) {
-        const nextId = mergedResult.length > 0 ? mergedResult[0].id : null;
+      if (!mergedResult.some((n) => n.id === activeNoteIdRef.current && !n.isFolder)) {
+        const nextId = firstWritableNoteId(mergedResult);
         setActiveNoteIdState(nextId);
         activeNoteIdRef.current = nextId;
         if (nextId) await setActiveNoteId(nextId);
@@ -246,8 +250,8 @@ export default function App() {
       setNotes(merged);
       notesRef.current = merged;
 
-      if (!merged.some((n) => n.id === activeNoteIdRef.current)) {
-        const nextId = merged.length > 0 ? merged[0].id : null;
+      if (!merged.some((n) => n.id === activeNoteIdRef.current && !n.isFolder)) {
+        const nextId = firstWritableNoteId(merged);
         setActiveNoteIdState(nextId);
         activeNoteIdRef.current = nextId;
         if (nextId) await setActiveNoteId(nextId);
@@ -301,9 +305,9 @@ export default function App() {
 
     const loadedNotes = await getAllNotes();
     const [lastActiveId, positions] = await Promise.all([getActiveNoteId(), getPagePositions()]);
-    const nextId = lastActiveId && loadedNotes.some((note) => note.id === lastActiveId)
+    const nextId = lastActiveId && loadedNotes.some((note) => note.id === lastActiveId && !note.isFolder)
       ? lastActiveId
-      : loadedNotes[0]?.id ?? null;
+      : firstWritableNoteId(loadedNotes);
 
     document.documentElement.classList.toggle('dark', prefs.theme === 'dark');
     settingsRef.current = prefs;
@@ -452,12 +456,34 @@ export default function App() {
     };
   }, [account, isLoading, offlineChoice, offlineAccountId, settings.autoSyncEnabled, settings.syncVaultKey, executeSync, executeAccountSync]);
 
-  const activeNote = notes.find((n) => n.id === activeNoteId) || null;
+  const activeNote = notes.find((n) => n.id === activeNoteId && !n.isFolder) || null;
   const pages = activeNote ? notePages(activeNote) : [];
   const lastPage = activeNoteId ? pagePositions.get(activeNoteId) : undefined;
   const pageIndex = Math.max(0, pages.findIndex((page) => page.id === lastPage));
   const activePage = pages[pageIndex];
   const surfaceId = activeNote && activePage ? JSON.stringify([activeNote.id, activePage.id]) : '';
+  const showPhoneNotes = isPhone && (phoneNotesOpen || !activeNote);
+
+  useEffect(() => {
+    const rootStyle = document.documentElement.style;
+    if (isPhone && activePage && !showPhoneNotes) {
+      if (activePage.pageColor) {
+        const surfaceColor = settings.theme === 'dark'
+          ? `color-mix(in srgb, ${activePage.pageColor} 30%, #121214)`
+          : activePage.pageColor;
+        rootStyle.setProperty('--phone-surface-color', surfaceColor);
+      } else if (activePage.pageLayout === 'canvas') {
+        rootStyle.setProperty('--phone-surface-color', 'var(--note-desk-color)');
+      } else {
+        rootStyle.setProperty('--phone-surface-color', 'var(--note-paper-color)');
+      }
+    } else {
+      rootStyle.removeProperty('--phone-surface-color');
+    }
+    return () => {
+      rootStyle.removeProperty('--phone-surface-color');
+    };
+  }, [isPhone, activePage, showPhoneNotes, settings.theme]);
 
   const persistLocalEdit = useCallback((note: Note) => {
     if (deletingNotes.current.has(note.id)) return;
@@ -604,6 +630,8 @@ export default function App() {
 
   // Select Note
   const handleSelectNote = async (id: string) => {
+    const target = notesRef.current.find((note) => note.id === id);
+    if (target?.isFolder) return;
     activeNoteIdRef.current = id;
     setActiveNoteIdState(id);
     if (isPhone) {
@@ -641,7 +669,7 @@ export default function App() {
     for (const promoted of promotedById.values()) scheduleSave(promoted);
 
     if (activeNoteIdRef.current === id) {
-      const nextId = remaining[0]?.id ?? null;
+      const nextId = firstWritableNoteId(remaining);
       activeNoteIdRef.current = nextId;
       setActiveNoteIdState(nextId);
       if (nextId) void setActiveNoteId(nextId);
@@ -665,7 +693,76 @@ export default function App() {
     runAutoSync();
   };
 
-  // Move Note under a parent note (or to top level when newParentId is undefined)
+  // Create a folder containing two notes (or a dragged item + target note)
+  const handleCreateFolderFromNotes = (draggedId: string, targetId: string, folderName: string): string | null => {
+    if (draggedId === targetId) return null;
+    const list = notesRef.current;
+    const draggedNote = list.find((n) => n.id === draggedId);
+    const targetNote = list.find((n) => n.id === targetId);
+    if (!draggedNote || !targetNote || targetNote.isFolder) return null;
+    if (getDescendantIds(list, draggedId).has(targetId) || getDescendantIds(list, targetId).has(draggedId)) {
+      return null;
+    }
+
+    const now = Date.now();
+    lastLocalEditTimeRef.current = now;
+    const folderId = `folder-${now}-${Math.random().toString(36).slice(2, 8)}`;
+    const folder: Note = {
+      id: folderId,
+      title: folderName.trim() || 'Untitled Folder',
+      isFolder: true,
+      ...(targetNote.parentId ? { parentId: targetNote.parentId } : {}),
+      content: '',
+      inkStrokes: [],
+      tags: [],
+      color: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const updatedDragged: Note = {
+      ...draggedNote,
+      parentId: folderId,
+      updatedAt: Math.max(now, draggedNote.updatedAt + 1),
+    };
+    const updatedTarget: Note = {
+      ...targetNote,
+      parentId: folderId,
+      updatedAt: Math.max(now, targetNote.updatedAt + 1),
+    };
+
+    const next = [
+      folder,
+      ...list.map((n) => {
+        if (n.id === draggedId) return updatedDragged;
+        if (n.id === targetId) return updatedTarget;
+        return n;
+      }),
+    ];
+    notesRef.current = next;
+    setNotes(next);
+    scheduleSave(folder);
+    scheduleSave(updatedDragged);
+    scheduleSave(updatedTarget);
+    return folderId;
+  };
+
+  // Rename an existing folder
+  const handleRenameFolder = (folderId: string, newTitle: string) => {
+    const target = notesRef.current.find((n) => n.id === folderId && n.isFolder);
+    if (!target) return;
+    const now = Date.now();
+    lastLocalEditTimeRef.current = now;
+    const updated: Note = {
+      ...target,
+      title: newTitle.trim() || 'Untitled Folder',
+      updatedAt: Math.max(now, target.updatedAt + 1),
+    };
+    notesRef.current = notesRef.current.map((n) => (n.id === folderId ? updated : n));
+    setNotes(notesRef.current);
+    scheduleSave(updated);
+  };
+
+  // Move Note under a parent folder/note (or to top level when newParentId is undefined)
   const handleMoveNote = (noteId: string, newParentId?: string) => {
     const targetParent = newParentId?.trim() || undefined;
     if (!canMoveNoteUnder(notesRef.current, noteId, targetParent)) return;
@@ -950,7 +1047,6 @@ export default function App() {
       <PanelLeft size={18} aria-hidden="true" /> Notes
     </button>
   );
-  const showPhoneNotes = isPhone && (phoneNotesOpen || !activeNote);
   const showTabletDrawer = !isPhone && !isDockedWorkspace && isSidebarOpen;
   const [SaveIcon, saveLabel] = saveError ? [CircleAlert, 'Save failed'] as const
     : isSaving ? [RefreshCw, 'Saving'] as const
@@ -988,6 +1084,8 @@ export default function App() {
           onDeleteNote={handleDeleteNote}
           onTogglePin={handleTogglePin}
           onMoveNote={handleMoveNote}
+          onCreateFolderFromNotes={handleCreateFolderFromNotes}
+          onRenameFolder={handleRenameFolder}
           isPhone={isPhone}
           isDrawer={!isPhone && !isDockedWorkspace}
           isOpen={isPhone ? showPhoneNotes : isSidebarOpen}

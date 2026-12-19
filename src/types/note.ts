@@ -113,8 +113,10 @@ export interface NotePage extends NotePageData {
 export interface Note extends NotePageData {
   id: string;
   title: string;
-  /** Parent note ID for hierarchical nesting. Undefined means top-level. */
+  /** Parent note or folder ID for hierarchical nesting. Undefined means top-level. */
   parentId?: string;
+  /** When true, this entry is a folder grouping child notes/subfolders rather than a writable note. */
+  isFolder?: boolean;
   firstPageId?: string;
   extraPages?: NotePage[];
   tags: string[];

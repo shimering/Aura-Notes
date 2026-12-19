@@ -3,8 +3,11 @@ import type { Note } from '../types/note';
 import {
   buildNoteTree,
   canMoveNoteUnder,
+  countNotesInFolder,
   getAncestorIds,
+  getColumnItems,
   getDescendantIds,
+  resolveFolderPath,
 } from './noteHierarchy';
 
 function makeNote(id: string, overrides: Partial<Note> = {}): Note {
@@ -106,5 +109,68 @@ describe('noteHierarchy', () => {
       hasChildren: false,
       parentTitle: 'Project Plan',
     });
+  });
+
+  it('counts only non-folder notes recursively inside a folder and is cycle-safe', () => {
+    const notes = [
+      makeNote('f-root', { isFolder: true }),
+      makeNote('f-empty', { isFolder: true }),
+      makeNote('f-sub', { isFolder: true, parentId: 'f-root' }),
+      makeNote('n1', { parentId: 'f-root' }),
+      makeNote('n2', { parentId: 'f-sub' }),
+      makeNote('n3', { parentId: 'f-sub' }),
+      makeNote('c1', { isFolder: true, parentId: 'c2' }),
+      makeNote('c2', { isFolder: true, parentId: 'c1' }),
+      makeNote('cn', { parentId: 'c1' }),
+    ];
+
+    expect(countNotesInFolder(notes, 'f-root')).toBe(3);
+    expect(countNotesInFolder(notes, 'f-sub')).toBe(2);
+    expect(countNotesInFolder(notes, 'f-empty')).toBe(0);
+    expect(countNotesInFolder(notes, 'c1')).toBe(1);
+  });
+
+  it('returns sorted Miller-column items and recovers orphans and cycles at root', () => {
+    const notes = [
+      makeNote('note-old', { updatedAt: 10 }),
+      makeNote('note-new', { updatedAt: 90 }),
+      makeNote('folder-a', { isFolder: true, updatedAt: 20 }),
+      makeNote('folder-pinned', { isFolder: true, pinned: true, updatedAt: 5 }),
+      makeNote('note-pinned', { pinned: true, updatedAt: 100 }),
+      makeNote('orphan', { parentId: 'missing', updatedAt: 50 }),
+      makeNote('child', { parentId: 'folder-a', updatedAt: 60 }),
+      makeNote('sub-folder', { isFolder: true, parentId: 'folder-a', updatedAt: 10 }),
+      makeNote('cycle-a', { isFolder: true, parentId: 'cycle-b', updatedAt: 30 }),
+      makeNote('cycle-b', { isFolder: true, parentId: 'cycle-a', updatedAt: 25 }),
+    ];
+
+    const rootIds = getColumnItems(notes).map((n) => n.id);
+    expect(rootIds).toEqual([
+      'folder-pinned',
+      'note-pinned',
+      'cycle-a',
+      'cycle-b',
+      'folder-a',
+      'note-new',
+      'orphan',
+      'note-old',
+    ]);
+    expect(getColumnItems(notes, 'folder-a').map((n) => n.id)).toEqual(['sub-folder', 'child']);
+  });
+
+  it('validates open folder column paths to the longest valid prefix', () => {
+    const notes = [
+      makeNote('f1', { isFolder: true }),
+      makeNote('f2', { isFolder: true, parentId: 'f1' }),
+      makeNote('f-other', { isFolder: true }),
+      makeNote('n1', { parentId: 'f2' }),
+    ];
+
+    expect(resolveFolderPath(notes, ['f1', 'f2'])).toEqual(['f1', 'f2']);
+    expect(resolveFolderPath(notes, ['f1', 'f2', 'n1'])).toEqual(['f1', 'f2']);
+    expect(resolveFolderPath(notes, ['f1', 'f-other'])).toEqual(['f1']);
+    expect(resolveFolderPath(notes, ['f2'])).toEqual([]);
+    expect(resolveFolderPath(notes, ['missing', 'f2'])).toEqual([]);
+    expect(resolveFolderPath(notes, ['f1', 'f1'])).toEqual(['f1']);
   });
 });

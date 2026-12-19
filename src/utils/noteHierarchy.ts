@@ -20,6 +20,96 @@ function compareNotes(a: Note, b: Note): number {
   return Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt;
 }
 
+function compareColumnItems(a: Note, b: Note): number {
+  return (
+    Number(!!b.pinned) - Number(!!a.pinned) ||
+    Number(!!b.isFolder) - Number(!!a.isFolder) ||
+    b.updatedAt - a.updatedAt
+  );
+}
+
+/**
+ * Counts all writable notes (excluding folder containers) recursively inside `folderId`.
+ * Cycle-safe.
+ */
+export function countNotesInFolder(notes: readonly Note[], folderId: string): number {
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  const descendants = getDescendantIds(notes, folderId);
+  let count = 0;
+  for (const id of descendants) {
+    const item = byId.get(id);
+    if (item && !item.isFolder) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Returns the direct items (folders and notes) inside `parentId` for a Miller column.
+ * When `parentId` is undefined (root column), includes orphans and cycle-trapped notes so
+ * no item is ever hidden.
+ */
+export function getColumnItems(notes: readonly Note[], parentId?: string): Note[] {
+  if (parentId !== undefined) {
+    return notes
+      .filter((note) => note.parentId === parentId && note.id !== parentId)
+      .sort(compareColumnItems);
+  }
+
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  const childrenByParent = new Map<string, Note[]>();
+  const roots: Note[] = [];
+
+  for (const note of notes) {
+    const pid = note.parentId;
+    if (pid && pid !== note.id && byId.has(pid)) {
+      const list = childrenByParent.get(pid);
+      if (list) list.push(note);
+      else childrenByParent.set(pid, [note]);
+    } else {
+      roots.push(note);
+    }
+  }
+
+  const reachable = new Set<string>();
+  const markReachable = (id: string) => {
+    if (reachable.has(id)) return;
+    reachable.add(id);
+    for (const child of childrenByParent.get(id) ?? []) markReachable(child.id);
+  };
+  for (const root of roots) markReachable(root.id);
+
+  // Surface any items trapped in disconnected cycles at the root column.
+  const leftovers = notes.filter((note) => !reachable.has(note.id));
+  return [...roots, ...leftovers].sort(compareColumnItems);
+}
+
+/**
+ * Validates an open folder column path against the current note list and returns
+ * the longest valid prefix where each entry is a folder nested under the previous one.
+ */
+export function resolveFolderPath(notes: readonly Note[], path: readonly string[]): string[] {
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  const valid: string[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < path.length; i += 1) {
+    const id = path[i];
+    if (seen.has(id)) break;
+    const item = byId.get(id);
+    if (!item || !item.isFolder) break;
+    if (i === 0) {
+      // Root-column folder: either no parent, self-parent, or missing parent (orphan surfaced at root).
+      if (item.parentId && item.parentId !== item.id && byId.has(item.parentId)) break;
+    } else if (item.parentId !== valid[i - 1]) {
+      break;
+    }
+    seen.add(id);
+    valid.push(id);
+  }
+
+  return valid;
+}
+
 /**
  * Returns the IDs of every strict descendant of `rootId` (cycle-safe).
  */

@@ -6,32 +6,34 @@
   :root {
     --app-safe-top: env(safe-area-inset-top, 0px);
     --note-desk-color: #efeee9;
-    --lg-surface: rgb(255 255 255 / 60%);
-    --lg-surface-thick: rgb(255 255 255 / 80%);
+    --note-paper-color: #fffefb;
+    --lg-surface: rgb(255 255 255 / 38%);
+    --lg-surface-thick: rgb(255 255 255 / 62%);
     --lg-surface-solid: #ffffff;
-    --lg-sheen: linear-gradient(155deg, rgb(255 255 255 / 55%) 0%, rgb(255 255 255 / 12%) 42%, rgb(255 255 255 / 26%) 100%);
-    --lg-lens: rgb(255 255 255 / 88%);
-    --lg-rim: inset 0 1px 0.5px rgb(255 255 255 / 88%), inset 0 -1px 1px rgb(255 255 255 / 32%), inset 0 0 0 0.5px rgb(255 255 255 / 55%);
-    --lg-shadow: 0 2px 6px rgb(31 21 48 / 6%), 0 10px 28px -6px rgb(31 21 48 / 14%), 0 0 0 0.5px rgb(31 21 48 / 10%);
-    --lg-shadow-floating: 0 6px 16px rgb(31 21 48 / 8%), 0 22px 54px -10px rgb(31 21 48 / 22%), 0 0 0 0.5px rgb(31 21 48 / 12%);
-    --lg-blur: blur(24px) saturate(185%) brightness(1.04);
-    --lg-blur-heavy: blur(32px) saturate(195%) brightness(1.04);
+    --lg-sheen: linear-gradient(160deg, rgb(255 255 255 / 42%) 0%, rgb(255 255 255 / 4%) 38%, rgb(255 255 255 / 16%) 100%);
+    --lg-lens: rgb(255 255 255 / 72%);
+    --lg-rim: inset 0 1px 1px rgb(255 255 255 / 92%), inset 0 -0.5px 1px rgb(255 255 255 / 45%), inset 0 0 0 1px rgb(255 255 255 / 50%);
+    --lg-shadow: 0 2px 6px rgb(31 21 48 / 7%), 0 10px 28px -6px rgb(31 21 48 / 15%), 0 0 0 0.5px rgb(31 21 48 / 12%);
+    --lg-shadow-floating: 0 6px 16px rgb(31 21 48 / 9%), 0 22px 52px -10px rgb(31 21 48 / 22%), 0 0 0 0.5px rgb(31 21 48 / 14%);
+    --lg-blur: blur(20px) saturate(190%) brightness(1.03);
+    --lg-blur-heavy: blur(28px) saturate(195%) brightness(1.03);
     --lg-spring: cubic-bezier(0.32, 0.72, 0, 1);
     --lg-spring-pop: cubic-bezier(0.34, 1.32, 0.64, 1);
   }
 
   :root.dark {
     --note-desk-color: #141319;
-    --lg-surface: rgb(32 30 42 / 64%);
-    --lg-surface-thick: rgb(30 28 40 / 84%);
+    --note-paper-color: #1c1c1f;
+    --lg-surface: rgb(32 30 44 / 46%);
+    --lg-surface-thick: rgb(28 26 40 / 68%);
     --lg-surface-solid: #25232f;
-    --lg-sheen: linear-gradient(155deg, rgb(255 255 255 / 16%) 0%, rgb(255 255 255 / 3%) 45%, rgb(255 255 255 / 8%) 100%);
-    --lg-lens: rgb(255 255 255 / 15%);
-    --lg-rim: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 1px rgb(255 255 255 / 6%), inset 0 0 0 0.5px rgb(255 255 255 / 14%);
+    --lg-sheen: linear-gradient(160deg, rgb(255 255 255 / 18%) 0%, rgb(255 255 255 / 2%) 40%, rgb(255 255 255 / 8%) 100%);
+    --lg-lens: rgb(255 255 255 / 16%);
+    --lg-rim: inset 0 1px 1px rgb(255 255 255 / 28%), inset 0 -0.5px 1px rgb(255 255 255 / 8%), inset 0 0 0 0.5px rgb(255 255 255 / 16%);
     --lg-shadow: 0 2px 6px rgb(0 0 0 / 28%), 0 12px 32px -6px rgb(0 0 0 / 48%), 0 0 0 0.5px rgb(255 255 255 / 14%);
     --lg-shadow-floating: 0 8px 20px rgb(0 0 0 / 36%), 0 26px 60px -10px rgb(0 0 0 / 62%), 0 0 0 0.5px rgb(255 255 255 / 18%);
-    --lg-blur: blur(26px) saturate(175%) brightness(1.06);
-    --lg-blur-heavy: blur(32px) saturate(180%) brightness(1.06);
+    --lg-blur: blur(22px) saturate(185%) brightness(1.06);
+    --lg-blur-heavy: blur(30px) saturate(190%) brightness(1.06);
   }
 
   #root {
@@ -215,15 +217,26 @@ canvas.ink-canvas {
 }
 
 @media (max-width: 639px) {
-  /* Match the canvas desk where the mobile browser paints document insets. */
+  /* Match the active paper/canvas surface where the mobile browser paints document insets. */
   html:has(main:not([inert]) .note-desk),
   body:has(main:not([inert]) .note-desk) {
-    background-color: var(--note-desk-color);
+    background-color: var(--phone-surface-color, var(--note-paper-color));
+  }
+
+  html:has(main:not([inert]) .note-paper[data-layout="canvas"]:not([data-page-color])),
+  body:has(main:not([inert]) .note-paper[data-layout="canvas"]:not([data-page-color])) {
+    background-color: var(--phone-surface-color, var(--note-desk-color));
+  }
+
+  .note-desk-inner {
+    padding-top: 62px;
+    padding-bottom: max(76px, calc(env(safe-area-inset-bottom, 0px) + 68px));
   }
 
   .note-desk-inner[data-layout="canvas"] {
     --note-desk-gutter: 0px;
-    padding-block: 0;
+    padding-top: 62px;
+    padding-bottom: 0;
   }
 }
 
@@ -409,7 +422,7 @@ canvas.ink-canvas {
 /* Document ribbon */
 .note-ribbon {
   --ribbon-base: var(--lg-surface);
-  --ribbon-panel: rgb(255 255 255 / 44%);
+  --ribbon-panel: rgb(255 255 255 / 18%);
   --ribbon-border: rgb(77 52 109 / 12%);
   --ribbon-text: #242033;
   --ribbon-muted: #5d556e;
@@ -426,7 +439,7 @@ canvas.ink-canvas {
 
 .dark .note-ribbon {
   --ribbon-base: var(--lg-surface);
-  --ribbon-panel: rgb(255 255 255 / 5%);
+  --ribbon-panel: rgb(255 255 255 / 4%);
   --ribbon-border: rgb(228 205 255 / 14%);
   --ribbon-text: #f2edf8;
   --ribbon-muted: #bfb4ce;
@@ -798,7 +811,10 @@ canvas.ink-canvas {
   gap: 10px;
   padding: 6px max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--notes-ui-line);
-  background: linear-gradient(110deg, var(--notes-ui-active), transparent 50%), var(--notes-ui-glass);
+  background: var(--lg-sheen), var(--lg-surface);
+  box-shadow: var(--lg-rim);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
 }
 .workspace-editor-header input {
   flex: 1;
@@ -997,11 +1013,11 @@ canvas.ink-canvas {
   display: flex;
   gap: 4px;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  background: var(--notes-ui-glass);
+  background: var(--lg-sheen), var(--lg-surface);
   border-color: var(--notes-ui-edge);
-  box-shadow: 0 -4px 20px rgb(45 25 69 / 5%);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  box-shadow: var(--lg-rim), 0 -4px 20px rgb(31 21 48 / 8%);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
 }
 .phone-notes .notes-list-shortcuts > button {
   position: relative;
@@ -1022,16 +1038,18 @@ canvas.ink-canvas {
 .phone-notes .notes-list-shortcuts svg { width: 18px; height: 18px; }
 
 .phone-editor-header {
-  z-index: 20;
+  position: absolute;
+  top: 6px;
+  inset-inline: max(10px, env(safe-area-inset-left, 0px)) max(10px, env(safe-area-inset-right, 0px));
+  z-index: 25;
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 5px;
-  padding: 3px max(8px, env(safe-area-inset-right)) 3px max(8px, env(safe-area-inset-left));
-  margin-bottom: -6px;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 9999px;
   background: var(--lg-sheen), var(--lg-surface);
-  border-bottom: 0;
-  box-shadow: var(--lg-rim), 0 6px 20px rgb(31 21 48 / 10%);
+  border: 0;
+  box-shadow: var(--lg-rim), var(--lg-shadow);
   -webkit-backdrop-filter: var(--lg-blur);
   backdrop-filter: var(--lg-blur);
 }
@@ -1039,12 +1057,16 @@ canvas.ink-canvas {
   flex: 1;
   min-width: 0;
   min-height: 44px;
-  padding: 0 6px;
-  border-radius: 12px;
+  padding: 0 8px;
+  border-radius: 9999px;
   background: transparent;
   font-size: 16px;
   font-weight: 650;
   text-overflow: ellipsis;
+}
+.phone-editor-header .phone-editor-action {
+  border-radius: 9999px;
+  padding-inline: 8px;
 }
 .phone-editor-action {
   display: inline-flex;
@@ -1746,7 +1768,9 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   .phone-ribbon-panel,
   .phone-tool-capsule,
   .phone-pages,
+  .phone-notes .notes-list-shortcuts,
   .workspace-notes,
+  .workspace-editor-header:not([data-tablet]),
   .note-ribbon,
   .note-page-bar,
   .tablet-format-options,
@@ -1821,52 +1845,90 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   padding-bottom: max(120px, calc(var(--app-height, 50dvh) * 0.45)) !important;
 }
 
-/* Hierarchical notes tree & drag-and-drop nesting */
-.note-tree-branch::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: -10px;
-  top: 6px;
-  bottom: 6px;
-  width: 1.5px;
-  border-radius: 9999px;
-  background: rgb(94 50 168 / 22%);
-  pointer-events: none;
+/* OneNote-style multi-column folder hierarchy & drag-and-drop */
+.notes-columns {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
 }
-.dark .note-tree-branch::before {
-  background: rgb(225 204 255 / 22%);
+.notes-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 100%;
+  min-width: 0;
+  min-height: 0;
 }
-.note-tree-toggle {
+.notes-columns[data-multi-column="true"] .notes-column {
+  flex: 0 0 248px;
+  border-inline-start: 1px solid var(--notes-ui-line);
+}
+.notes-columns[data-multi-column="true"] .notes-column[data-column-index="0"] {
+  flex: 0 0 264px;
+  border-inline-start: 0;
+}
+@media (max-width: 639px) {
+  .notes-columns[data-multi-column="true"] .notes-column {
+    flex: 0 0 56vw;
+    min-width: 196px;
+  }
+  .notes-columns[data-multi-column="true"] .notes-column[data-column-index="0"] {
+    flex: 0 0 46vw;
+    min-width: 168px;
+  }
+}
+.notes-column-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--notes-ui-line);
+  color: var(--notes-ui-text);
+  flex: none;
+}
+.notes-column-btn {
   display: inline-grid;
   place-items: center;
-  min-width: 28px;
+  flex: none;
+  min-width: 44px;
   min-height: 44px;
-  border-radius: 10px;
+  border-radius: 12px;
   color: var(--notes-ui-muted);
 }
-.note-tree-toggle:hover {
+.notes-column-btn:hover {
   background: var(--notes-ui-active);
   color: var(--notes-ui-accent);
 }
-.note-tree-toggle:focus-visible {
+.notes-column-btn:focus-visible {
   outline: 2px solid #8b5cf6;
   outline-offset: -2px;
 }
-@media (pointer: coarse), (max-width: 639px) {
-  .note-tree-toggle {
-    min-width: 44px;
-    min-height: 44px;
-  }
+.folder-row[data-open="true"] {
+  background: var(--notes-ui-active);
+  color: var(--notes-ui-accent);
 }
+.phone-note-row.folder-row[data-open="true"] {
+  border-radius: 14px;
+  border-bottom-color: transparent;
+  box-shadow: inset 0 0 0 1px rgb(124 75 193 / 34%);
+}
+.dark .phone-note-row.folder-row[data-open="true"] {
+  box-shadow: inset 0 0 0 1px rgb(225 204 255 / 38%);
+}
+.folder-count-badge,
 .note-child-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 5px;
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  padding-inline: 6px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   background: var(--notes-ui-active);
@@ -1887,14 +1949,19 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   opacity: 0.45;
 }
 [data-note-drop-id][data-drop-target="true"],
-.notes-root-drop-zone[data-drop-target="true"] {
-  background: rgb(124 75 193 / 14%) !important;
-  box-shadow: inset 0 0 0 2px #7c3aed, 0 6px 20px rgb(124 75 193 / 22%) !important;
+.notes-root-drop-zone[data-drop-target="true"],
+[data-column-drop-zone][data-drop-target="true"] {
+  background: rgb(124 75 193 / 12%) !important;
+  box-shadow: inset 0 0 0 2px #7c3aed !important;
 }
 .dark [data-note-drop-id][data-drop-target="true"],
-.dark .notes-root-drop-zone[data-drop-target="true"] {
-  background: rgb(167 139 250 / 20%) !important;
-  box-shadow: inset 0 0 0 2px #c4b5fd, 0 6px 22px rgb(0 0 0 / 35%) !important;
+.dark .notes-root-drop-zone[data-drop-target="true"],
+.dark [data-column-drop-zone][data-drop-target="true"] {
+  background: rgb(167 139 250 / 16%) !important;
+  box-shadow: inset 0 0 0 2px #c4b5fd !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .notes-columns { scroll-behavior: auto; }
 }
 .notes-root-drop-zone {
   display: grid;

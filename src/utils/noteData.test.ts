@@ -12,3 +12,11 @@ it('keeps a saved page colour and rejects arbitrary CSS colours', () => {
   expect(parseNoteData({ ...base, pageColor: 'sage' })).toBeNull();
   expect(parseNoteData({ ...base, pageColor: 'url(javascript:alert(1))' })).toBeNull();
 });
+
+it('accepts boolean isFolder and rejects non-boolean values', () => {
+  expect(parseNoteData({ ...base, isFolder: true })?.isFolder).toBe(true);
+  expect(parseNoteData({ ...base, isFolder: false })?.isFolder).toBe(false);
+  expect(parseNoteData({ ...base, isFolder: undefined })?.isFolder).toBeUndefined();
+  expect(parseNoteData({ ...base, isFolder: 'yes' })).toBeNull();
+  expect(parseNoteData({ ...base, isFolder: 1 })).toBeNull();
+});

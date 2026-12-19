@@ -1,47 +1,58 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Note } from '../types/note';
-import { 
-  Plus, 
-  Search, 
-  Pin, 
-  Trash2, 
-  PenTool as PenIcon, 
-  Tag, 
+import {
+  Plus,
+  Search,
+  Pin,
+  Trash2,
+  PenTool as PenIcon,
+  Tag,
   FileDown,
   Settings,
   X,
   Download,
   Cloud,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CornerDownRight,
   Ellipsis,
-  Sparkles
+  Folder,
+  FolderOpen,
+  Pencil,
+  Sparkles,
 } from 'lucide-react';
 import { NOTE_TEMPLATES } from '../utils/templates';
 import { sanitizeNoteHtml } from '../utils/noteHtml';
 import { notePages } from '../utils/notePages';
-import { buildNoteTree, canMoveNoteUnder, getAncestorIds } from '../utils/noteHierarchy';
+import {
+  buildNoteTree,
+  canMoveNoteUnder,
+  countNotesInFolder,
+  getAncestorIds,
+  getColumnItems,
+  getDescendantIds,
+  resolveFolderPath,
+} from '../utils/noteHierarchy';
 import { TagEditor } from './TagEditor';
 
-const COLLAPSED_STORAGE_KEY = 'aura.sidebar.collapsed.v1';
-
-function readCollapsedIds(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]');
-    if (Array.isArray(raw)) return new Set(raw.filter((id): id is string => typeof id === 'string'));
-  } catch { /* Private browsing may block localStorage. */ }
-  return new Set();
+interface PendingFolderPrompt {
+  draggedId: string;
+  targetId: string;
+  columnIndex: number;
+  initialName: string;
 }
 
 interface SidebarProps {
   notes: Note[];
   activeNoteId: string | null;
   onSelectNote: (id: string) => void;
-  onCreateNote: (templateId?: string) => void;
+  onCreateNote: (templateId?: string, parentId?: string) => void;
   onDeleteNote: (id: string) => void;
   onTogglePin: (id: string) => void;
   onMoveNote?: (noteId: string, parentId?: string) => void;
+  onCreateFolderFromNotes?: (draggedId: string, targetId: string, folderName: string) => string | null;
+  onRenameFolder?: (folderId: string, title: string) => void;
   onUpdateTags: (tags: string[], noteId?: string) => void;
   onExport: (noteId?: string) => void;
   onOpenSettings: () => void;
@@ -66,6 +77,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteNote,
   onTogglePin,
   onMoveNote,
+  onCreateFolderFromNotes,
+  onRenameFolder,
   onUpdateTags,
   onExport,
   onOpenSettings,
@@ -86,25 +99,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [isTemplateMenuOpen, setIsTemplateMenuOpen] = useState(false);
   const [tagEditorNoteId, setTagEditorNoteId] = useState<string>();
   const [phoneMoveOpen, setPhoneMoveOpen] = useState(false);
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(readCollapsedIds);
+  const [openFolderPath, setOpenFolderPath] = useState<string[]>([]);
+  const [pendingFolderPrompt, setPendingFolderPrompt] = useState<PendingFolderPrompt | null>(null);
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState('');
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | 'root' | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropColumnKey, setDropColumnKey] = useState<string | null>(null);
   const [touchGhost, setTouchGhost] = useState<{ title: string; x: number; y: number } | null>(null);
+
   const templateMenuRef = useRef<HTMLDivElement>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listPosition = useRef(0);
   const returnToNote = useRef<HTMLButtonElement>(null);
   const closeDrawerRef = useRef<HTMLButtonElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const actionsDialog = useRef<HTMLDialogElement>(null);
   const actionsTitle = useId();
+  const folderDialogTitle = useId();
   const [actionsNoteId, setActionsNoteId] = useState<string>();
-  const actionsNote = notes.find(({ id }) => id === actionsNoteId);
-  const activeNote = notes.find(({ id }) => id === activeNoteId);
-  const draggingNote = draggingNoteId ? notes.find(({ id }) => id === draggingNoteId) : undefined;
-  const hoverExpandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoverExpandId = useRef<string | null>(null);
+  const prevColumnCountRef = useRef(1);
+
+  const notesById = new Map(notes.map((n) => [n.id, n]));
+  const actionsNote = notesById.get(actionsNoteId ?? '');
+  const activeNote = notes.find((n) => n.id === activeNoteId && !n.isFolder);
+  const draggingNote = draggingNoteId ? notesById.get(draggingNoteId) : undefined;
+  const renamingFolder = renamingFolderId ? notesById.get(renamingFolderId) : undefined;
+
+  const activeFolderPath = resolveFolderPath(notes, openFolderPath);
+  const columns: (string | undefined)[] = [undefined, ...activeFolderPath];
+  const writableNoteCount = notes.filter((n) => !n.isFolder).length;
+
   const dragIdRef = useRef<string | null>(null);
-  const dropTargetRef = useRef<string | 'root' | null>(null);
+  const dropTargetRef = useRef<string | null>(null);
+  const dropColumnRef = useRef<string | null>(null);
   const touchHoldRef = useRef<{
     timer: ReturnType<typeof setTimeout> | null;
     noteId: string;
@@ -118,73 +147,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
   notesRef.current = notes;
   const onMoveNoteRef = useRef(onMoveNote);
   onMoveNoteRef.current = onMoveNote;
+  const onCreateFolderRef = useRef(onCreateFolderFromNotes);
+  onCreateFolderRef.current = onCreateFolderFromNotes;
+  const activeFolderPathRef = useRef(activeFolderPath);
+  activeFolderPathRef.current = activeFolderPath;
 
-  const persistCollapsed = (next: Set<string>) => {
-    setCollapsedIds(next);
-    try {
-      localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
-    } catch { /* Private browsing may block localStorage. */ }
-  };
-
-  const toggleCollapse = (noteId: string) => {
-    const next = new Set(collapsedIds);
-    if (next.has(noteId)) next.delete(noteId);
-    else next.add(noteId);
-    persistCollapsed(next);
-  };
-
-  const expandIds = (ids: string[]) => {
-    if (ids.length === 0) return;
-    setCollapsedIds((prev) => {
-      if (ids.every((id) => !prev.has(id))) return prev;
-      const next = new Set(prev);
-      for (const id of ids) next.delete(id);
-      try {
-        localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
-      } catch { /* Ignore storage errors. */ }
-      return next;
-    });
-  };
-
-  const clearHoverExpand = () => {
-    if (hoverExpandTimer.current) clearTimeout(hoverExpandTimer.current);
-    hoverExpandTimer.current = null;
-    hoverExpandId.current = null;
-  };
-
-  const scheduleHoverExpand = (targetId: string) => {
-    if (hoverExpandId.current === targetId) return;
-    clearHoverExpand();
-    if (!collapsedIds.has(targetId)) return;
-    hoverExpandId.current = targetId;
-    hoverExpandTimer.current = setTimeout(() => {
-      expandIds([targetId]);
-      clearHoverExpand();
-    }, 500);
-  };
+  const isFolderDialogOpen = Boolean(pendingFolderPrompt || renamingFolder);
 
   const clearDragState = () => {
-    clearHoverExpand();
     dragIdRef.current = null;
     dropTargetRef.current = null;
+    dropColumnRef.current = null;
     setDraggingNoteId(null);
     setDropTargetId(null);
+    setDropColumnKey(null);
     setTouchGhost(null);
   };
 
+  // Auto-open ancestor folder columns when switching to a note inside folders.
   useEffect(() => {
     if (!activeNoteId) return;
-    const ancestors = getAncestorIds(notesRef.current, activeNoteId);
-    if (ancestors.length > 0) expandIds(ancestors);
+    const list = notesRef.current;
+    const current = list.find((n) => n.id === activeNoteId);
+    if (!current || current.isFolder) return;
+    const folderAncestors = getAncestorIds(list, activeNoteId)
+      .reverse()
+      .filter((id) => list.find((n) => n.id === id)?.isFolder);
+    if (folderAncestors.length === 0) return;
+    setOpenFolderPath((prev) => {
+      const resolved = resolveFolderPath(list, prev);
+      const alreadyOpen =
+        resolved.length >= folderAncestors.length &&
+        folderAncestors.every((id, idx) => resolved[idx] === id);
+      return alreadyOpen ? prev : folderAncestors;
+    });
   }, [activeNoteId]);
 
+  // Smoothly scroll horizontally to reveal newly opened columns on the right.
   useEffect(() => {
-    const cleanup = () => {
+    const el = columnsRef.current;
+    if (el && columns.length > prevColumnCountRef.current) {
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
+      } else {
+        el.scrollLeft = el.scrollWidth;
+      }
+    }
+    prevColumnCountRef.current = columns.length;
+  }, [columns.length]);
+
+  useEffect(() => {
+    if (isFolderDialogOpen) {
+      folderInputRef.current?.focus();
+      folderInputRef.current?.select();
+    }
+  }, [isFolderDialogOpen]);
+
+  useEffect(() => {
+    return () => {
       if (touchHoldRef.current?.timer) clearTimeout(touchHoldRef.current.timer);
       touchHoldRef.current = null;
-      clearHoverExpand();
     };
-    return cleanup;
   }, []);
 
   useLayoutEffect(() => {
@@ -199,7 +222,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [isDrawer, isOpen]);
 
   useEffect(() => {
-    if ((!actionsNote || !isPhone || !isOpen) && actionsDialog.current?.open) actionsDialog.current.close();
+    if ((!actionsNote || !isPhone || !isOpen) && actionsDialog.current?.open) {
+      actionsDialog.current.close();
+    }
   }, [actionsNote, isPhone, isOpen]);
 
   useEffect(() => {
@@ -213,33 +238,117 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [isTemplateMenuOpen]);
 
-  // Extract all unique tags
+  // Extract all unique tags from writable notes.
   const allTags = Array.from(
-    new Set(notes.flatMap((n) => n.tags || []))
+    new Set(notes.filter((n) => !n.isFolder).flatMap((n) => n.tags || []))
   );
 
   const query = searchQuery.trim().toLowerCase();
   const isFiltering = Boolean(query || selectedTag);
   const filteredNotes = notes.filter((note) => {
+    if (note.isFolder) return false;
     const matchesSearch =
       !query ||
       note.title.toLowerCase().includes(query) ||
-      notePages(note).some((page) => page.content.toLowerCase().includes(query) ||
-        (page.recognizedText || '').toLowerCase().includes(query));
+      notePages(note).some(
+        (page) =>
+          page.content.toLowerCase().includes(query) ||
+          (page.recognizedText || '').toLowerCase().includes(query)
+      );
     const matchesTag = selectedTag ? note.tags?.includes(selectedTag) : true;
     return matchesSearch && matchesTag;
   });
-  const treeItems = buildNoteTree(filteredNotes, collapsedIds, {
-    flat: isFiltering,
-    allNotes: notes,
-  });
+  const flatItems = isFiltering
+    ? buildNoteTree(filteredNotes, new Set(), { flat: true, allNotes: notes })
+    : [];
 
-  const canDragNotes = Boolean(onMoveNote && !isFiltering);
+  const canDragNotes = Boolean((onMoveNote || onCreateFolderFromNotes) && !isFiltering);
 
-  const validParentsFor = (noteId: string, currentParentId?: string) =>
+  const canCreateFolderFromPair = (
+    list: readonly Note[],
+    draggedId: string,
+    targetId: string
+  ): boolean => {
+    if (!onCreateFolderFromNotes || draggedId === targetId) return false;
+    const dragged = list.find((n) => n.id === draggedId);
+    const target = list.find((n) => n.id === targetId);
+    if (!dragged || !target || target.isFolder) return false;
+    return (
+      !getDescendantIds(list, draggedId).has(targetId) &&
+      !getDescendantIds(list, targetId).has(draggedId)
+    );
+  };
+
+  const canDropOnRow = (list: readonly Note[], draggedId: string, target: Note): boolean => {
+    if (draggedId === target.id) return false;
+    if (target.isFolder) return canMoveNoteUnder(list, draggedId, target.id);
+    return canCreateFolderFromPair(list, draggedId, target.id);
+  };
+
+  const validFoldersFor = (noteId: string, currentParentId?: string) =>
     notes
-      .filter((candidate) => candidate.id === currentParentId || canMoveNoteUnder(notes, noteId, candidate.id))
-      .sort((a, b) => (a.title || 'Untitled Note').localeCompare(b.title || 'Untitled Note'));
+      .filter(
+        (candidate) =>
+          candidate.isFolder &&
+          (candidate.id === currentParentId || canMoveNoteUnder(notes, noteId, candidate.id))
+      )
+      .sort((a, b) => (a.title || 'Untitled Folder').localeCompare(b.title || 'Untitled Folder'));
+
+  const openFolderInColumn = (folderId: string, colIndex: number, forceOpen = false) => {
+    const current = activeFolderPathRef.current;
+    const isAlreadyOpen = current[colIndex] === folderId;
+    if (isAlreadyOpen && !forceOpen) {
+      setOpenFolderPath(current.slice(0, colIndex));
+    } else {
+      setOpenFolderPath([...current.slice(0, colIndex), folderId]);
+    }
+  };
+
+  const openCreateFolderPrompt = (draggedId: string, targetId: string, columnIndex: number) => {
+    setRenamingFolderId(null);
+    setFolderNameInput('New Folder');
+    setPendingFolderPrompt({ draggedId, targetId, columnIndex, initialName: 'New Folder' });
+  };
+
+  const openRenameFolderPrompt = (folder: Note) => {
+    setPendingFolderPrompt(null);
+    setFolderNameInput(folder.title || 'Untitled Folder');
+    setRenamingFolderId(folder.id);
+  };
+
+  const closeFolderDialog = () => {
+    setPendingFolderPrompt(null);
+    setRenamingFolderId(null);
+    setFolderNameInput('');
+  };
+
+  const handleFolderDialogSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = folderNameInput.trim() || 'Untitled Folder';
+    if (pendingFolderPrompt) {
+      const { draggedId, targetId, columnIndex } = pendingFolderPrompt;
+      const newFolderId = onCreateFolderFromNotes?.(draggedId, targetId, trimmed) ?? null;
+      closeFolderDialog();
+      if (newFolderId) {
+        setOpenFolderPath([...activeFolderPath.slice(0, columnIndex), newFolderId]);
+      }
+    } else if (renamingFolderId) {
+      onRenameFolder?.(renamingFolderId, trimmed);
+      closeFolderDialog();
+    }
+  };
+
+  const performDropOnRow = (draggedId: string, target: Note, colIndex: number) => {
+    const list = notesRef.current;
+    if (target.isFolder) {
+      if (canMoveNoteUnder(list, draggedId, target.id)) {
+        onMoveNoteRef.current?.(draggedId, target.id);
+        openFolderInColumn(target.id, colIndex, true);
+      }
+    } else if (canCreateFolderFromPair(list, draggedId, target.id)) {
+      openCreateFolderPrompt(draggedId, target.id, colIndex);
+    }
+  };
 
   const handleRowPointerDown = (
     event: React.PointerEvent<HTMLDivElement>,
@@ -248,7 +357,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ) => {
     if (!canDragNotes || !event.isPrimary) return;
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
-    if ((event.target as Element).closest('.note-tree-toggle, .notes-row-actions, .phone-note-meta')) return;
+    if ((event.target as Element).closest('.notes-row-actions, .phone-note-meta')) return;
 
     const startX = event.clientX;
     const startY = event.clientY;
@@ -263,21 +372,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
       window.removeEventListener('pointercancel', onCancel);
     };
 
-    const resolveDropTarget = (x: number, y: number): string | 'root' | null => {
+    const resolveDropTarget = (
+      x: number,
+      y: number
+    ): { rowId: string | null; colKey: string | null } => {
       const stack = typeof document.elementsFromPoint === 'function'
         ? document.elementsFromPoint(x, y)
         : [];
       for (const el of stack) {
         if (el.closest?.('[data-root-drop-zone]')) {
-          return canMoveNoteUnder(notesRef.current, noteId, undefined) ? 'root' : null;
+          return canMoveNoteUnder(notesRef.current, noteId, undefined)
+            ? { rowId: null, colKey: 'root' }
+            : { rowId: null, colKey: null };
         }
         const row = el.closest?.('[data-note-drop-id]') as HTMLElement | null;
         const targetId = row?.dataset.noteDropId;
         if (targetId && targetId !== noteId) {
-          return canMoveNoteUnder(notesRef.current, noteId, targetId) ? targetId : null;
+          const targetNote = notesRef.current.find((n) => n.id === targetId);
+          if (targetNote && canDropOnRow(notesRef.current, noteId, targetNote)) {
+            return { rowId: targetId, colKey: null };
+          }
+          return { rowId: null, colKey: null };
+        }
+        const zone = el.closest?.('[data-column-drop-zone]') as HTMLElement | null;
+        const key = zone?.dataset.columnDropZone;
+        if (key) {
+          const parentId = key === 'root' ? undefined : key;
+          return canMoveNoteUnder(notesRef.current, noteId, parentId)
+            ? { rowId: null, colKey: key }
+            : { rowId: null, colKey: null };
         }
       }
-      return null;
+      return { rowId: null, colKey: null };
     };
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -291,26 +417,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }
       if (moveEvent.cancelable) moveEvent.preventDefault();
       setTouchGhost({ title: hold.title, x: moveEvent.clientX, y: moveEvent.clientY });
-      const target = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
-      dropTargetRef.current = target;
-      setDropTargetId(target);
-      if (target && target !== 'root') scheduleHoverExpand(target);
-      else clearHoverExpand();
+      const { rowId, colKey } = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
+      dropTargetRef.current = rowId;
+      dropColumnRef.current = colKey;
+      setDropTargetId(rowId);
+      setDropColumnKey(colKey);
     };
 
     const onUp = (upEvent: PointerEvent) => {
       const hold = touchHoldRef.current;
       if (!hold || upEvent.pointerId !== hold.pointerId) return;
       const wasActive = hold.active;
-      const target = dropTargetRef.current;
+      const rowId = dropTargetRef.current;
+      const colKey = dropColumnRef.current;
       cancelHold();
       if (!wasActive) return;
       clearDragState();
-      if (target === 'root') {
-        onMoveNoteRef.current?.(noteId, undefined);
-      } else if (target) {
-        onMoveNoteRef.current?.(noteId, target);
-        expandIds([target]);
+      if (rowId) {
+        const target = notesRef.current.find((n) => n.id === rowId);
+        if (target) {
+          const colIndex = target.parentId
+            ? activeFolderPathRef.current.indexOf(target.parentId) + 1
+            : 0;
+          performDropOnRow(noteId, target, Math.max(0, colIndex));
+        }
+      } else if (colKey) {
+        const parentId = colKey === 'root' ? undefined : colKey;
+        if (canMoveNoteUnder(notesRef.current, noteId, parentId)) {
+          onMoveNoteRef.current?.(noteId, parentId);
+        }
       }
     };
 
@@ -355,10 +490,314 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
+  const confirmDelete = (note: Note) => {
+    const title = note.title || (note.isFolder ? 'Untitled Folder' : 'Untitled Note');
+    const message = note.isFolder
+      ? `Delete folder "${title}"? Notes inside will be moved up one level.`
+      : `Delete "${title}"?`;
+    if (window.confirm(message)) onDeleteNote(note.id);
+  };
+
+  const renderRow = (
+    note: Note,
+    options: {
+      colIndex: number;
+      showParentCrumb?: string;
+      showSectionHeading?: string;
+    }
+  ) => {
+    const { colIndex, showParentCrumb, showSectionHeading } = options;
+    const isFolder = Boolean(note.isFolder);
+    const isActive = !isFolder && note.id === activeNoteId;
+    const isFolderOpen = isFolder && activeFolderPath[colIndex] === note.id;
+    const folderCount = isFolder ? countNotesInFolder(notes, note.id) : 0;
+    const pages = isFolder ? [] : notePages(note);
+    const preview = isFolder
+      ? ''
+      : isPhone
+        ? pages.map((page) => stripHtml(page.content).trim() || page.recognizedText?.trim()).find(Boolean)
+        : stripHtml(note.content).trim();
+    const hasInk = !isFolder && pages.some((page) => page.inkStrokes?.length);
+    const title = note.title || (isFolder ? 'Untitled Folder' : 'Untitled Note');
+
+    const rowDragProps = canDragNotes
+      ? {
+          draggable: true,
+          'data-note-drop-id': note.id,
+          'data-folder': isFolder ? 'true' : undefined,
+          'data-open': isFolderOpen ? 'true' : undefined,
+          'data-dragging': draggingNoteId === note.id || undefined,
+          'data-drop-target': dropTargetId === note.id || undefined,
+          onPointerDown: (event: React.PointerEvent<HTMLDivElement>) =>
+            handleRowPointerDown(event, note.id, title),
+          onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
+            dragIdRef.current = note.id;
+            setDraggingNoteId(note.id);
+            event.dataTransfer.setData('application/x-aura-note-id', note.id);
+            event.dataTransfer.setData('text/plain', note.id);
+            event.dataTransfer.effectAllowed = 'move';
+          },
+          onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+            const draggedId = dragIdRef.current;
+            if (!draggedId || !canDropOnRow(notes, draggedId, note)) {
+              event.dataTransfer.dropEffect = 'none';
+              return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = 'move';
+            if (dropTargetRef.current !== note.id) {
+              dropTargetRef.current = note.id;
+              setDropTargetId(note.id);
+            }
+            if (dropColumnRef.current !== null) {
+              dropColumnRef.current = null;
+              setDropColumnKey(null);
+            }
+          },
+          onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
+            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+            if (dropTargetRef.current === note.id) {
+              dropTargetRef.current = null;
+              setDropTargetId(null);
+            }
+          },
+          onDrop: (event: React.DragEvent<HTMLDivElement>) => {
+            const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+            if (!draggedId) return;
+            event.preventDefault();
+            event.stopPropagation();
+            performDropOnRow(draggedId, note, colIndex);
+            clearDragState();
+          },
+          onDragEnd: clearDragState,
+        }
+      : {
+          'data-note-drop-id': note.id,
+          'data-folder': isFolder ? 'true' : undefined,
+          'data-open': isFolderOpen ? 'true' : undefined,
+        };
+
+    const handleActivate = (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (isFolder) {
+        openFolderInColumn(note.id, colIndex);
+      } else {
+        if (isPhone) {
+          listPosition.current = listRef.current?.scrollTop ?? 0;
+          returnToNote.current = event.currentTarget;
+        }
+        onSelectNote(note.id);
+      }
+    };
+
+    return (
+      <React.Fragment key={note.id}>
+        {showSectionHeading && (
+          <p className="px-3 pt-3 pb-1 text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
+            {showSectionHeading}
+          </p>
+        )}
+        {isPhone ? (
+          <div
+            className={`phone-note-row relative${isFolder ? ' folder-row' : ''}`}
+            data-current={isActive || undefined}
+            {...rowDragProps}
+          >
+            <button
+              type="button"
+              className="phone-note-open"
+              aria-current={isActive ? 'true' : undefined}
+              aria-expanded={isFolder ? isFolderOpen : undefined}
+              aria-label={isFolder ? `${title}, folder, ${folderCount} ${folderCount === 1 ? 'note' : 'notes'}` : title}
+              onClick={handleActivate}
+            >
+              <span className="phone-note-title flex items-center gap-2">
+                {isFolder && (
+                  isFolderOpen
+                    ? <FolderOpen size={17} className="flex-shrink-0 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                    : <Folder size={17} className="flex-shrink-0 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                )}
+                <span className="truncate">{title}</span>
+                {isFolder && (
+                  <span
+                    className="folder-count-badge ml-auto"
+                    aria-label={`${folderCount} ${folderCount === 1 ? 'note' : 'notes'}`}
+                  >
+                    {folderCount}
+                  </span>
+                )}
+                {isFolder && (
+                  <ChevronRight size={15} className="flex-shrink-0 opacity-60" aria-hidden="true" />
+                )}
+              </span>
+              {!isFolder && (
+                <span className="phone-note-preview">
+                  {preview || (hasInk ? 'Handwritten note' : 'Empty note')}
+                </span>
+              )}
+              {showParentCrumb && (
+                <span className="note-parent-crumb">
+                  <CornerDownRight size={11} aria-hidden="true" /> in {showParentCrumb}
+                </span>
+              )}
+            </button>
+            <div className="phone-note-meta">
+              <button
+                type="button"
+                className="phone-editor-action"
+                aria-label={`Actions for ${title}`}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setActionsNoteId(note.id);
+                  setPhoneMoveOpen(false);
+                  actionsDialog.current?.showModal();
+                }}
+              >
+                <Ellipsis size={20} aria-hidden="true" />
+              </button>
+              {!isFolder && (
+                <time dateTime={new Date(note.updatedAt).toISOString()}>{formatDate(note.updatedAt)}</time>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`group relative p-3 rounded-2xl cursor-pointer transition-all ${
+              isFolder
+                ? `folder-row${isFolderOpen ? ' note-row-active ring-1 ring-violet-500/45 dark:ring-violet-400/50' : ' hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'}`
+                : isActive
+                  ? 'note-row-active shadow-sm ring-1 ring-violet-500/35 dark:ring-violet-400/40'
+                  : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+            }`}
+            {...rowDragProps}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <h3 className="font-medium text-sm text-ink-light dark:text-ink-dark truncate flex-1 min-w-0">
+                <button
+                  type="button"
+                  aria-current={isActive ? 'true' : undefined}
+                  aria-expanded={isFolder ? isFolderOpen : undefined}
+                  aria-label={isFolder ? `${title}, folder, ${folderCount} ${folderCount === 1 ? 'note' : 'notes'}` : undefined}
+                  className="min-h-[44px] w-full inline-flex items-center gap-2 truncate text-left after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
+                  onClick={handleActivate}
+                >
+                  {isFolder && (
+                    isFolderOpen
+                      ? <FolderOpen size={16} className="flex-shrink-0 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                      : <Folder size={16} className="flex-shrink-0 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                  )}
+                  <span className="truncate">{title}</span>
+                  {isFolder && (
+                    <span
+                      className="folder-count-badge ml-auto"
+                      aria-label={`${folderCount} ${folderCount === 1 ? 'note' : 'notes'}`}
+                    >
+                      {folderCount}
+                    </span>
+                  )}
+                  {isFolder && (
+                    <ChevronRight size={14} className="flex-shrink-0 opacity-60" aria-hidden="true" />
+                  )}
+                </button>
+              </h3>
+              <div className="notes-row-actions relative z-10 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                {isFolder && onRenameFolder && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openRenameFolderPrompt(note);
+                    }}
+                    title="Rename folder"
+                    aria-label={`Rename folder ${title}`}
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 text-ink-muted-light dark:text-ink-muted-dark"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(note.id);
+                  }}
+                  title={note.pinned ? 'Unpin' : 'Pin to top'}
+                  aria-label={note.pinned ? 'Unpin' : 'Pin to top'}
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 ${
+                    note.pinned ? 'text-amber-500' : 'text-ink-muted-light dark:text-ink-muted-dark'
+                  }`}
+                >
+                  <Pin className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    confirmDelete(note);
+                  }}
+                  title={isFolder ? 'Delete folder' : 'Delete note'}
+                  aria-label={isFolder ? 'Delete folder' : 'Delete note'}
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {!isFolder && (
+              <>
+                <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark line-clamp-2 mt-1 leading-relaxed">
+                  {preview || (hasInk ? 'Handwritten note...' : 'Empty note')}
+                </p>
+
+                {showParentCrumb && (
+                  <p className="note-parent-crumb mt-1">
+                    <CornerDownRight size={11} aria-hidden="true" /> in {showParentCrumb}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between mt-2 pt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                  <span>{formatDate(note.updatedAt)}</span>
+                  <div className="flex items-center gap-1.5">
+                    {hasInk && (
+                      <span
+                        title="Contains Apple Pencil / S Pen handwriting"
+                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 font-medium"
+                      >
+                        <PenIcon className="w-2.5 h-2.5" />
+                        Ink
+                      </span>
+                    )}
+                    {note.pinned && (
+                      <Pin className="w-3 h-3 text-amber-500 fill-amber-500" />
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </React.Fragment>
+    );
+  };
+
+  const sidebarWidthStyle =
+    !isPhone && isOpen && !isFiltering && columns.length > 1
+      ? ({
+          '--sidebar-columns': columns.length,
+          width: isDrawer
+            ? `min(${320 + (columns.length - 1) * 248}px, calc(100vw - 20px))`
+            : `min(${320 + (columns.length - 1) * 248}px, 78vw)`,
+        } as React.CSSProperties)
+      : undefined;
+
   return (
     <>
       {isOpen && isDrawer && (
-        <button type="button" aria-label="Close notes list" tabIndex={-1}
+        <button
+          type="button"
+          aria-label="Close notes list"
+          tabIndex={-1}
           onClick={onToggleOpen}
           className="fixed inset-0 bg-black/20 backdrop-blur-[4px] z-30"
         />
@@ -368,13 +807,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         id="notes-sidebar"
         aria-label="Notes list"
         data-drawer={isDrawer || undefined}
+        data-columns={!isFiltering ? columns.length : 1}
         inert={!isOpen}
         hidden={isPhone && !isOpen}
+        style={sidebarWidthStyle}
         onKeyDown={(event) => {
+          if (isFolderDialogOpen) return;
           if (isDrawer && event.key === 'Escape' && !event.defaultPrevented) onToggleOpen();
         }}
         className={`${isDrawer ? 'fixed top-[var(--app-safe-top)]' : 'fixed lg:relative top-[var(--app-safe-top)] lg:top-auto'} bottom-0 left-0 z-40 flex-shrink-0 flex flex-col bg-surface-light dark:bg-surface-dark border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
-          isOpen 
+          isOpen
             ? isDrawer
               ? 'w-80 translate-x-0 opacity-100'
               : 'w-80 border-r translate-x-0 opacity-100'
@@ -383,611 +825,629 @@ export const Sidebar: React.FC<SidebarProps> = ({
               : 'w-0 border-r-0 -translate-x-full opacity-0 pointer-events-none'
         }`}
       >
-        <div className="w-80 h-full min-h-0 flex flex-col flex-shrink-0 notes-list-frame">
+        <div className="w-full h-full min-h-0 flex flex-col flex-shrink-0 notes-list-frame">
           {/* Sidebar Header */}
-        <div className="notes-list-heading p-4 border-b border-surface-subtle-light dark:border-surface-subtle-dark flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className={`w-8 h-8 rounded-xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-pink-500 ${isDrawer ? 'hidden' : 'flex'} items-center justify-center text-white shadow-sm`}>
-              <PenIcon className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-base tracking-tight text-ink-light dark:text-ink-dark">
-                Aura Notes
-              </h2>
-              <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                {notes.length} {notes.length === 1 ? 'note' : 'notes'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <div ref={templateMenuRef} className="notes-create relative flex items-center">
-              <button
-                onClick={() => {
-                  setIsTemplateMenuOpen(false);
-                  onCreateNote();
-                }}
-                title="Create New Note"
-                aria-label="Create new note"
-                className="p-2 pl-2.5 rounded-l-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                <span>New note</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsTemplateMenuOpen((open) => !open)}
-                title="New note from template"
-                aria-label={isPhone ? 'Templates' : 'New note from template'}
-                aria-haspopup={isPhone ? undefined : 'menu'}
-                aria-expanded={isTemplateMenuOpen}
-                className="notes-template-trigger min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 pr-2.5 rounded-r-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 border-l border-white/25"
-              >
-                {isPhone ? 'Templates' : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-
-              {isTemplateMenuOpen && (
-                <div
-                  role={isPhone ? 'group' : 'menu'}
-                  aria-label="Note templates"
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Escape') return;
-                    event.preventDefault();
-                    setIsTemplateMenuOpen(false);
-                    templateMenuRef.current?.querySelector<HTMLButtonElement>('.notes-template-trigger')?.focus();
-                  }}
-                  className="notes-template-menu absolute top-full right-0 mt-2 z-50 w-64 p-1.5 rounded-2xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating animate-in fade-in"
-                >
-                  <p className="px-2 py-1 text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
-                    New from template
-                  </p>
-                  {NOTE_TEMPLATES.map((template) => (
-                    <button
-                      key={template.id}
-                      role={isPhone ? undefined : 'menuitem'}
-                      onClick={() => {
-                        setIsTemplateMenuOpen(false);
-                        onCreateNote(template.id);
-                      }}
-                      className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition flex items-start gap-2"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-violet-500" />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold text-ink-light dark:text-ink-dark">
-                          {template.name}
-                        </span>
-                        <span className="block text-[11px] leading-snug text-ink-muted-light dark:text-ink-muted-dark">
-                          {template.description}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {isDrawer && <button ref={closeDrawerRef} type="button"
-              onClick={onToggleOpen}
-              aria-label="Close notes list"
-              className="workspace-notes-toggle workspace-close-notes"
-            >
-              <X className="w-4 h-4" />
-            </button>}
-          </div>
-        </div>
-
-        {!isPhone && isOpen && activeNote && (
-          <details key={activeNote.id}
-            className="notes-list-actions mx-3 mb-2 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60"
-            onToggle={(event) => {
-              if (!event.currentTarget.open) setTagEditorNoteId(undefined);
-            }}>
-            <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
-              Note actions
-              {isSaving && <span className="float-right font-normal" role="status">Saving…</span>}
-            </summary>
-            <div className="space-y-2 px-3 pb-3">
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="ribbon-command min-h-[44px]" aria-expanded={tagEditorNoteId === activeNote.id}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => setTagEditorNoteId(tagEditorNoteId === activeNote.id ? undefined : activeNote.id)}>
-                  <Tag size={14} aria-hidden="true" /> Tags
-                </button>
-                <button type="button" className="ribbon-command min-h-[44px]" onClick={() => onExport()}>
-                  <FileDown size={14} aria-hidden="true" /> Export note
-                </button>
+          <div className="notes-list-heading p-4 border-b border-surface-subtle-light dark:border-surface-subtle-dark flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className={`w-8 h-8 rounded-xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-pink-500 ${isDrawer ? 'hidden' : 'flex'} items-center justify-center text-white shadow-sm`}>
+                <PenIcon className="w-4 h-4" />
               </div>
-              {tagEditorNoteId === activeNote.id && (
-                <TagEditor tags={activeNote.tags ?? []} allTags={allTags} onChange={onUpdateTags}
-                  onClose={() => setTagEditorNoteId(undefined)} />
-              )}
-              {onMoveNote && (
-                <label className="block pt-1 text-xs">
-                  <span className="block mb-1 font-medium text-ink-muted-light dark:text-ink-muted-dark">
-                    Parent note
-                  </span>
-                  <select
-                    aria-label="Parent note"
-                    value={activeNote.parentId ?? ''}
-                    onChange={(event) => {
-                      const nextParent = event.target.value || undefined;
-                      onMoveNote(activeNote.id, nextParent);
-                      if (nextParent) expandIds([nextParent]);
+              <div>
+                <h2 className="font-semibold text-base tracking-tight text-ink-light dark:text-ink-dark">
+                  Aura Notes
+                </h2>
+                <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                  {writableNoteCount} {writableNoteCount === 1 ? 'note' : 'notes'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <div ref={templateMenuRef} className="notes-create relative flex items-center">
+                <button
+                  onClick={() => {
+                    setIsTemplateMenuOpen(false);
+                    onCreateNote();
+                  }}
+                  title="Create New Note"
+                  aria-label="Create new note"
+                  className="p-2 pl-2.5 rounded-l-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>New note</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsTemplateMenuOpen((open) => !open)}
+                  title="New note from template"
+                  aria-label={isPhone ? 'Templates' : 'New note from template'}
+                  aria-haspopup={isPhone ? undefined : 'menu'}
+                  aria-expanded={isTemplateMenuOpen}
+                  className="notes-template-trigger min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 pr-2.5 rounded-r-xl bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition active:scale-95 border-l border-white/25"
+                >
+                  {isPhone ? 'Templates' : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+
+                {isTemplateMenuOpen && (
+                  <div
+                    role={isPhone ? 'group' : 'menu'}
+                    aria-label="Note templates"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') return;
+                      event.preventDefault();
+                      setIsTemplateMenuOpen(false);
+                      templateMenuRef.current?.querySelector<HTMLButtonElement>('.notes-template-trigger')?.focus();
                     }}
-                    className="w-full min-h-[38px] rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/10 px-2.5 text-xs text-ink-light dark:text-ink-dark"
+                    className="notes-template-menu absolute top-full right-0 mt-2 z-50 w-64 p-1.5 rounded-2xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating animate-in fade-in"
                   >
-                    <option value="">Top level</option>
-                    {validParentsFor(activeNote.id, activeNote.parentId).map((candidate) => (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.title || 'Untitled Note'}
-                      </option>
+                    <p className="px-2 py-1 text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
+                      New from template
+                    </p>
+                    {NOTE_TEMPLATES.map((template) => (
+                      <button
+                        key={template.id}
+                        role={isPhone ? undefined : 'menuitem'}
+                        onClick={() => {
+                          setIsTemplateMenuOpen(false);
+                          onCreateNote(template.id);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition flex items-start gap-2"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-violet-500" />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-ink-light dark:text-ink-dark">
+                            {template.name}
+                          </span>
+                          <span className="block text-[11px] leading-snug text-ink-muted-light dark:text-ink-muted-dark">
+                            {template.description}
+                          </span>
+                        </span>
+                      </button>
                     ))}
-                  </select>
-                </label>
+                  </div>
+                )}
+              </div>
+              {isDrawer && (
+                <button
+                  ref={closeDrawerRef}
+                  type="button"
+                  onClick={onToggleOpen}
+                  aria-label="Close notes list"
+                  className="workspace-notes-toggle workspace-close-notes"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               )}
             </div>
-          </details>
-        )}
-
-        {/* Search Bar */}
-        <div className="notes-list-search p-3">
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              aria-label="Search notes"
-              placeholder="Search notes or scribbles…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-full bg-surface-subtle-light dark:bg-surface-subtle-dark border-none outline-none focus:ring-2 focus:ring-violet-500 text-ink-light dark:text-ink-dark placeholder-ink-muted-light dark:placeholder-ink-muted-dark transition"
-            />
           </div>
 
-          {/* Tags row */}
-          {allTags.length > 0 && (
-            <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-              <button
-                type="button"
-                aria-pressed={selectedTag === null}
-                onClick={() => setSelectedTag(null)}
-                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap ${
-                  selectedTag === null
-                    ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
-                    : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
-                }`}
-              >
-                All
-              </button>
-              {allTags.map((tag) => (
+          {!isPhone && isOpen && activeNote && (
+            <details
+              key={activeNote.id}
+              className="notes-list-actions mx-3 mb-2 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60"
+              onToggle={(event) => {
+                if (!event.currentTarget.open) setTagEditorNoteId(undefined);
+              }}
+            >
+              <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
+                Note actions
+                {isSaving && <span className="float-right font-normal" role="status">Saving…</span>}
+              </summary>
+              <div className="space-y-2 px-3 pb-3">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="ribbon-command min-h-[44px]"
+                    aria-expanded={tagEditorNoteId === activeNote.id}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={() => setTagEditorNoteId(tagEditorNoteId === activeNote.id ? undefined : activeNote.id)}
+                  >
+                    <Tag size={14} aria-hidden="true" /> Tags
+                  </button>
+                  <button type="button" className="ribbon-command min-h-[44px]" onClick={() => onExport()}>
+                    <FileDown size={14} aria-hidden="true" /> Export note
+                  </button>
+                </div>
+                {tagEditorNoteId === activeNote.id && (
+                  <TagEditor
+                    tags={activeNote.tags ?? []}
+                    allTags={allTags}
+                    onChange={onUpdateTags}
+                    onClose={() => setTagEditorNoteId(undefined)}
+                  />
+                )}
+                {onMoveNote && (
+                  <label className="block pt-1 text-xs">
+                    <span className="block mb-1 font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                      Folder
+                    </span>
+                    <select
+                      aria-label="Folder"
+                      value={activeNote.parentId ?? ''}
+                      onChange={(event) => {
+                        const nextParent = event.target.value || undefined;
+                        onMoveNote(activeNote.id, nextParent);
+                      }}
+                      className="w-full min-h-[38px] rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/10 px-2.5 text-xs text-ink-light dark:text-ink-dark"
+                    >
+                      <option value="">Top level</option>
+                      {validFoldersFor(activeNote.id, activeNote.parentId).map((folder) => (
+                        <option key={folder.id} value={folder.id}>
+                          {folder.title || 'Untitled Folder'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            </details>
+          )}
+
+          {/* Search Bar */}
+          <div className="notes-list-search p-3">
+            <div className="relative">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted-light dark:text-ink-muted-dark" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="Search notes"
+                placeholder="Search notes or scribbles…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-full bg-surface-subtle-light dark:bg-surface-subtle-dark border-none outline-none focus:ring-2 focus:ring-violet-500 text-ink-light dark:text-ink-dark placeholder-ink-muted-light dark:placeholder-ink-muted-dark transition"
+              />
+            </div>
+
+            {allTags.length > 0 && (
+              <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto pb-1 no-scrollbar text-xs">
                 <button
-                  key={tag}
                   type="button"
-                  aria-pressed={selectedTag === tag}
-                  onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap gap-1 ${
-                    selectedTag === tag
+                  aria-pressed={selectedTag === null}
+                  onClick={() => setSelectedTag(null)}
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap ${
+                    selectedTag === null
                       ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
                   }`}
                 >
-                  <Tag className="w-3 h-3" aria-hidden="true" />
-                  {tag}
+                  All
                 </button>
-              ))}
-            </div>
-          )}
-        </div>
+                {allTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={selectedTag === tag}
+                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                    className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap gap-1 ${
+                      selectedTag === tag
+                        ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
+                        : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" aria-hidden="true" />
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-        {/* Notes List */}
-        <div
-          ref={listRef}
-          className="notes-list-items min-h-0 flex-1 overflow-y-auto px-2 space-y-1.5 pb-4"
-          onDragOver={(event) => {
-            if (!canDragNotes || !dragIdRef.current) return;
-            if ((event.target as Element).closest('[data-note-drop-id]')) return;
-            if (!canMoveNoteUnder(notes, dragIdRef.current, undefined)) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            if (dropTargetRef.current !== 'root') {
-              dropTargetRef.current = 'root';
-              setDropTargetId('root');
-            }
-            clearHoverExpand();
-          }}
-          onDrop={(event) => {
-            if (!canDragNotes) return;
-            if ((event.target as Element).closest('[data-note-drop-id]')) return;
-            const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
-            if (!draggedId) return;
-            event.preventDefault();
-            if (canMoveNoteUnder(notes, draggedId, undefined)) onMoveNote?.(draggedId, undefined);
-            clearDragState();
-          }}
-        >
-          {draggingNote?.parentId && canDragNotes && (
-            <div
-              data-root-drop-zone="true"
-              data-drop-target={dropTargetId === 'root' || undefined}
-              className="notes-root-drop-zone"
-              onDragOver={(event) => {
-                const draggedId = dragIdRef.current;
-                if (!draggedId || !canMoveNoteUnder(notes, draggedId, undefined)) return;
-                event.preventDefault();
-                event.stopPropagation();
-                event.dataTransfer.dropEffect = 'move';
-                if (dropTargetRef.current !== 'root') {
-                  dropTargetRef.current = 'root';
-                  setDropTargetId('root');
-                }
-                clearHoverExpand();
-              }}
-              onDrop={(event) => {
-                const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
-                if (!draggedId) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (canMoveNoteUnder(notes, draggedId, undefined)) onMoveNote?.(draggedId, undefined);
-                clearDragState();
-              }}
-            >
-              Drop here to move to top level
-            </div>
-          )}
-          {treeItems.length === 0 ? (
-            <div className="py-12 text-center text-sm text-ink-muted-light dark:text-ink-muted-dark">
-              {notes.length ? 'No notes found' : 'No notes yet'}
-            </div>
-          ) : (
-            treeItems.map((item, index) => {
-              const { note, depth, hasChildren, childCount, isExpanded, parentTitle } = item;
-              const isActive = note.id === activeNoteId;
-              const pages = notePages(note);
-              const preview = isPhone
-                ? pages.map((page) => stripHtml(page.content).trim() || page.recognizedText?.trim()).find(Boolean)
-                : stripHtml(note.content).trim();
-              const hasInk = pages.some((page) => page.inkStrokes?.length);
-              const title = note.title || 'Untitled Note';
-              const indentPx = Math.min(depth, 5) * (isPhone ? 16 : 18);
-              const rowDragProps = canDragNotes
-                ? {
-                    draggable: true,
-                    'data-note-drop-id': note.id,
-                    'data-dragging': draggingNoteId === note.id || undefined,
-                    'data-drop-target': dropTargetId === note.id || undefined,
-                    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) =>
-                      handleRowPointerDown(event, note.id, title),
-                    onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
-                      dragIdRef.current = note.id;
-                      setDraggingNoteId(note.id);
-                      event.dataTransfer.setData('application/x-aura-note-id', note.id);
-                      event.dataTransfer.setData('text/plain', note.id);
-                      event.dataTransfer.effectAllowed = 'move';
-                    },
-                    onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
-                      const draggedId = dragIdRef.current;
-                      if (!draggedId || !canMoveNoteUnder(notes, draggedId, note.id)) {
-                        event.dataTransfer.dropEffect = 'none';
-                        return;
-                      }
+          {/* OneNote-style Miller columns (collapses to a single flat column when filtering) */}
+          <div
+            ref={columnsRef}
+            className="notes-columns"
+            data-multi-column={!isFiltering && columns.length > 1 || undefined}
+          >
+            {(isFiltering ? [undefined] : columns).map((parentId, colIndex) => {
+              const colKey = parentId ?? 'root';
+              const folder = !isFiltering && parentId ? notesById.get(parentId) : undefined;
+              const folderTitle = folder?.title || 'Untitled Folder';
+              const folderCount = !isFiltering && parentId ? countNotesInFolder(notes, parentId) : 0;
+              const items = isFiltering
+                ? flatItems.map((entry) => entry.note)
+                : getColumnItems(notes, parentId);
+
+              return (
+                <section
+                  key={colKey}
+                  className="notes-column"
+                  aria-label={folder ? `Folder ${folderTitle}` : 'All notes'}
+                  data-column-index={colIndex}
+                  data-column-parent-id={colKey}
+                >
+                  {folder && (
+                    <header className="notes-column-header">
+                      <button
+                        type="button"
+                        className="notes-column-btn"
+                        aria-label={`Close ${folderTitle}`}
+                        onClick={() => setOpenFolderPath(activeFolderPath.slice(0, colIndex - 1))}
+                      >
+                        <ChevronLeft size={16} aria-hidden="true" />
+                      </button>
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                        <span className="truncate font-semibold text-sm">{folderTitle}</span>
+                        <span
+                          className="folder-count-badge"
+                          aria-label={`${folderCount} ${folderCount === 1 ? 'note' : 'notes'}`}
+                        >
+                          {folderCount}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="notes-column-btn"
+                        title={`New note in ${folderTitle}`}
+                        aria-label={`New note in ${folderTitle}`}
+                        onClick={() => onCreateNote(undefined, folder.id)}
+                      >
+                        <Plus size={16} aria-hidden="true" />
+                      </button>
+                    </header>
+                  )}
+
+                  <div
+                    ref={colIndex === 0 ? listRef : undefined}
+                    data-column-drop-zone={!isFiltering ? colKey : undefined}
+                    data-drop-target={!isFiltering && dropColumnKey === colKey || undefined}
+                    className="notes-list-items min-h-0 flex-1 overflow-y-auto px-2 space-y-1.5 pb-4"
+                    onDragOver={(event) => {
+                      if (!canDragNotes || !dragIdRef.current) return;
+                      if ((event.target as Element).closest('[data-note-drop-id]')) return;
+                      if (!canMoveNoteUnder(notes, dragIdRef.current, parentId)) return;
                       event.preventDefault();
-                      event.stopPropagation();
                       event.dataTransfer.dropEffect = 'move';
-                      if (dropTargetRef.current !== note.id) {
-                        dropTargetRef.current = note.id;
-                        setDropTargetId(note.id);
+                      if (dropColumnRef.current !== colKey) {
+                        dropColumnRef.current = colKey;
+                        setDropColumnKey(colKey);
                       }
-                      if (hasChildren && !isExpanded) scheduleHoverExpand(note.id);
-                    },
-                    onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
-                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                      if (dropTargetRef.current === note.id) {
+                      if (dropTargetRef.current !== null) {
                         dropTargetRef.current = null;
                         setDropTargetId(null);
                       }
-                      if (hoverExpandId.current === note.id) clearHoverExpand();
-                    },
-                    onDrop: (event: React.DragEvent<HTMLDivElement>) => {
-                      const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+                    }}
+                    onDragLeave={(event) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                      if (dropColumnRef.current === colKey) {
+                        dropColumnRef.current = null;
+                        setDropColumnKey(null);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      if (!canDragNotes) return;
+                      if ((event.target as Element).closest('[data-note-drop-id]')) return;
+                      const draggedId =
+                        event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
                       if (!draggedId) return;
                       event.preventDefault();
-                      event.stopPropagation();
-                      if (canMoveNoteUnder(notes, draggedId, note.id)) {
-                        onMoveNote?.(draggedId, note.id);
-                        expandIds([note.id]);
+                      if (canMoveNoteUnder(notes, draggedId, parentId)) {
+                        onMoveNote?.(draggedId, parentId);
                       }
                       clearDragState();
-                    },
-                    onDragEnd: clearDragState,
-                  }
-                : { 'data-note-drop-id': note.id };
-
-              return (
-                <React.Fragment key={note.id}>
-                {isPhone && !query && depth === 0 && (index === 0 || (treeItems[index - 1].note.pinned && !note.pinned)) && (
-                  <p className="px-3 pt-3 pb-1 text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
-                    {note.pinned ? 'Pinned' : 'Recent'}
-                  </p>
-                )}
-                {isPhone ? (
-                  <div
-                    className={`phone-note-row relative${depth > 0 ? ' note-tree-branch' : ''}`}
-                    style={depth > 0 ? { marginInlineStart: `${indentPx}px` } : undefined}
-                    data-current={isActive}
-                    {...rowDragProps}
+                    }}
                   >
-                    {hasChildren && (
-                      <button
-                        type="button"
-                        className="note-tree-toggle relative z-10 flex-shrink-0"
-                        aria-expanded={isExpanded}
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} sub-notes of ${title}`}
-                        onClick={(event) => {
+                    {!isFiltering && colIndex === 0 && draggingNote?.parentId && canDragNotes && (
+                      <div
+                        data-root-drop-zone="true"
+                        data-drop-target={dropColumnKey === 'root' || undefined}
+                        className="notes-root-drop-zone"
+                        onDragOver={(event) => {
+                          const draggedId = dragIdRef.current;
+                          if (!draggedId || !canMoveNoteUnder(notes, draggedId, undefined)) return;
+                          event.preventDefault();
                           event.stopPropagation();
-                          toggleCollapse(note.id);
-                        }}
-                      >
-                        {isExpanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                      </button>
-                    )}
-                    <button type="button" className="phone-note-open" aria-current={isActive ? 'true' : undefined}
-                      aria-label={title} onClick={(event) => {
-                        listPosition.current = listRef.current?.scrollTop ?? 0;
-                        returnToNote.current = event.currentTarget;
-                        onSelectNote(note.id);
-                      }}>
-                      <span className="phone-note-title flex items-center gap-1.5">
-                        <span className="truncate">{title}</span>
-                        {!isExpanded && childCount > 0 && (
-                          <span className="note-child-count" aria-label={`${childCount} sub-notes`}>{childCount}</span>
-                        )}
-                      </span>
-                      <span className="phone-note-preview">{preview || (hasInk ? 'Handwritten note' : 'Empty note')}</span>
-                      {isFiltering && parentTitle && (
-                        <span className="note-parent-crumb">
-                          <CornerDownRight size={11} aria-hidden="true" /> in {parentTitle}
-                        </span>
-                      )}
-                    </button>
-                    <div className="phone-note-meta">
-                      <button type="button" className="phone-editor-action" aria-label={`Actions for ${title}`}
-                        aria-haspopup="dialog" onClick={() => {
-                          setActionsNoteId(note.id);
-                          setPhoneMoveOpen(false);
-                          actionsDialog.current?.showModal();
-                        }}><Ellipsis size={20} aria-hidden="true" /></button>
-                      <time dateTime={new Date(note.updatedAt).toISOString()}>{formatDate(note.updatedAt)}</time>
-                    </div>
-                  </div>
-                ) : (
-                <div
-                  style={depth > 0 ? { marginInlineStart: `${indentPx}px` } : undefined}
-                  className={`group relative p-3 rounded-2xl cursor-pointer transition-all${depth > 0 ? ' note-tree-branch' : ''} ${
-                    isActive
-                      ? 'note-row-active shadow-sm ring-1 ring-violet-500/35 dark:ring-violet-400/40'
-                      : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                  }`}
-                  {...rowDragProps}
-                >
-                  <div className="flex items-start justify-between gap-1.5">
-                    {hasChildren && (
-                      <button
-                        type="button"
-                        className="note-tree-toggle relative z-10 flex-shrink-0"
-                        aria-expanded={isExpanded}
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} sub-notes of ${title}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          toggleCollapse(note.id);
-                        }}
-                      >
-                        {isExpanded ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
-                      </button>
-                    )}
-                    <h3 className="font-medium text-sm text-ink-light dark:text-ink-dark truncate flex-1">
-                      <button type="button" aria-current={isActive ? 'true' : undefined}
-                        className="min-h-[44px] inline-flex items-center truncate max-w-full text-left after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
-                        onClick={() => onSelectNote(note.id)}>{note.title || 'Untitled Note'}</button>
-                    </h3>
-                    <div className="notes-row-actions relative z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onTogglePin(note.id);
-                        }}
-                        title={note.pinned ? 'Unpin' : 'Pin to top'}
-                        aria-label={note.pinned ? 'Unpin' : 'Pin to top'}
-                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 ${
-                          note.pinned ? 'text-amber-500' : 'text-ink-muted-light dark:text-ink-muted-dark'
-                        }`}
-                      >
-                        <Pin className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (confirm(`Delete "${note.title}"?`)) {
-                            onDeleteNote(note.id);
+                          event.dataTransfer.dropEffect = 'move';
+                          if (dropColumnRef.current !== 'root') {
+                            dropColumnRef.current = 'root';
+                            setDropColumnKey('root');
                           }
                         }}
-                        title="Delete note"
-                        aria-label="Delete note"
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
+                        onDrop={(event) => {
+                          const draggedId =
+                            event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+                          if (!draggedId) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (canMoveNoteUnder(notes, draggedId, undefined)) {
+                            onMoveNote?.(draggedId, undefined);
+                          }
+                          clearDragState();
+                        }}
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                        Drop here to move to top level
+                      </div>
+                    )}
+
+                    {items.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                        {folder ? 'Drop notes here' : notes.length ? 'No notes found' : 'No notes yet'}
+                      </div>
+                    ) : (
+                      items.map((note, index) => {
+                        const showParentCrumb = isFiltering ? flatItems[index]?.parentTitle : undefined;
+                        const showSectionHeading =
+                          isPhone &&
+                          colIndex === 0 &&
+                          !query &&
+                          (index === 0 || (items[index - 1].pinned && !note.pinned))
+                            ? note.pinned
+                              ? 'Pinned'
+                              : 'Recent'
+                            : undefined;
+                        return renderRow(note, { colIndex, showParentCrumb, showSectionHeading });
+                      })
+                    )}
                   </div>
+                </section>
+              );
+            })}
+          </div>
 
-                  <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark line-clamp-2 mt-1 leading-relaxed">
-                    {preview || (hasInk ? 'Handwritten note...' : 'Empty note')}
-                  </p>
+          {touchGhost && (
+            <div
+              className="note-drag-ghost"
+              aria-hidden="true"
+              style={{ left: `${touchGhost.x + 12}px`, top: `${touchGhost.y - 20}px` }}
+            >
+              {touchGhost.title}
+            </div>
+          )}
 
-                  {isFiltering && parentTitle && (
-                    <p className="note-parent-crumb mt-1">
-                      <CornerDownRight size={11} aria-hidden="true" /> in {parentTitle}
+          {isFolderDialogOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 lg-modal-backdrop"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) closeFolderDialog();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.stopPropagation();
+                  closeFolderDialog();
+                }
+              }}
+            >
+              <form
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={folderDialogTitle}
+                onSubmit={handleFolderDialogSubmit}
+                className="lg-modal-card w-full max-w-sm rounded-3xl p-5 space-y-4 text-ink-light dark:text-ink-dark"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-2xl bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 grid place-items-center flex-shrink-0">
+                    <Folder size={18} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 id={folderDialogTitle} className="text-base font-semibold tracking-tight">
+                      {pendingFolderPrompt ? 'Create folder' : 'Rename folder'}
+                    </h2>
+                    <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
+                      {pendingFolderPrompt
+                        ? 'Group these notes together in a new folder.'
+                        : 'Enter a new name for this folder.'}
                     </p>
-                  )}
-
-                  <div className="flex items-center justify-between mt-2 pt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                    <span>{formatDate(note.updatedAt)}</span>
-                    <div className="flex items-center gap-1.5">
-                      {!isExpanded && childCount > 0 && (
-                        <span className="note-child-count" aria-label={`${childCount} sub-notes`}>{childCount}</span>
-                      )}
-                      {hasInk && (
-                        <span 
-                          title="Contains Apple Pencil / S Pen handwriting" 
-                          className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 font-medium"
-                        >
-                          <PenIcon className="w-2.5 h-2.5" />
-                          Ink
-                        </span>
-                      )}
-                      {note.pinned && (
-                        <Pin className="w-3 h-3 text-amber-500 fill-amber-500" />
-                      )}
-                    </div>
                   </div>
                 </div>
-                )}
-                </React.Fragment>
-              );
-            })
-          )}
-        </div>
 
-        {touchGhost && (
-          <div
-            className="note-drag-ghost"
-            aria-hidden="true"
-            style={{ left: `${touchGhost.x + 12}px`, top: `${touchGhost.y - 20}px` }}
-          >
-            {touchGhost.title}
-          </div>
-        )}
+                <input
+                  ref={folderInputRef}
+                  type="text"
+                  aria-label="Folder name"
+                  placeholder="Folder name"
+                  value={folderNameInput}
+                  onChange={(event) => setFolderNameInput(event.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl border border-black/15 dark:border-white/20 bg-white/80 dark:bg-white/10 px-3.5 text-base text-ink-light dark:text-ink-dark outline-none focus:ring-2 focus:ring-violet-500"
+                />
 
-        {isPhone && <dialog ref={actionsDialog} className="phone-pages phone-note-actions" aria-labelledby={actionsTitle}
-          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
-          onClose={() => { setActionsNoteId(undefined); setTagEditorNoteId(undefined); setPhoneMoveOpen(false); }}>
-          <div className="phone-pages-content">
-            <header>
-              <h2 id={actionsTitle}>{actionsNote?.title || 'Note actions'}</h2>
-              <button type="button" className="phone-editor-action" aria-label="Close note actions"
-                onClick={() => actionsDialog.current?.close()}><X size={20} aria-hidden="true" /></button>
-            </header>
-            {actionsNote && <div className="phone-note-action-list">
-              <button type="button" onClick={() => {
-                actionsDialog.current?.close();
-                onTogglePin(actionsNote.id);
-              }}><Pin size={17} aria-hidden="true" /> {actionsNote.pinned ? 'Unpin note' : 'Pin note'}</button>
-              {onMoveNote && (
-                <>
+                <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    aria-expanded={phoneMoveOpen}
-                    onClick={() => setPhoneMoveOpen((open) => !open)}
+                    onClick={closeFolderDialog}
+                    className="min-h-[44px] px-4 rounded-2xl text-sm font-medium text-ink-muted-light dark:text-ink-muted-dark hover:bg-black/5 dark:hover:bg-white/10"
                   >
-                    <CornerDownRight size={17} aria-hidden="true" /> Move inside…
+                    Cancel
                   </button>
-                  {phoneMoveOpen && (
-                    <div className="pl-4 space-y-1 pb-1">
-                      {actionsNote.parentId && (
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-4 rounded-2xl text-sm font-semibold bg-violet-600 hover:bg-violet-700 text-white shadow-sm active:scale-95 transition"
+                  >
+                    {pendingFolderPrompt ? 'Create Folder' : 'Save'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {isPhone && (
+            <dialog
+              ref={actionsDialog}
+              className="phone-pages phone-note-actions"
+              aria-labelledby={actionsTitle}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) event.currentTarget.close();
+              }}
+              onClose={() => {
+                setActionsNoteId(undefined);
+                setTagEditorNoteId(undefined);
+                setPhoneMoveOpen(false);
+              }}
+            >
+              <div className="phone-pages-content">
+                <header>
+                  <h2 id={actionsTitle}>
+                    {actionsNote?.title || (actionsNote?.isFolder ? 'Folder actions' : 'Note actions')}
+                  </h2>
+                  <button
+                    type="button"
+                    className="phone-editor-action"
+                    aria-label="Close note actions"
+                    onClick={() => actionsDialog.current?.close()}
+                  >
+                    <X size={20} aria-hidden="true" />
+                  </button>
+                </header>
+                {actionsNote && (
+                  <div className="phone-note-action-list">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        actionsDialog.current?.close();
+                        onTogglePin(actionsNote.id);
+                      }}
+                    >
+                      <Pin size={17} aria-hidden="true" /> {actionsNote.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                    {actionsNote.isFolder && onRenameFolder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = actionsNote;
+                          actionsDialog.current?.close();
+                          openRenameFolderPrompt(target);
+                        }}
+                      >
+                        <Pencil size={17} aria-hidden="true" /> Rename folder
+                      </button>
+                    )}
+                    {onMoveNote && (
+                      <>
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                          aria-expanded={phoneMoveOpen}
+                          onClick={() => setPhoneMoveOpen((open) => !open)}
+                        >
+                          <CornerDownRight size={17} aria-hidden="true" /> Move to folder…
+                        </button>
+                        {phoneMoveOpen && (
+                          <div className="pl-4 space-y-1 pb-1">
+                            {actionsNote.parentId && (
+                              <button
+                                type="button"
+                                className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                                onClick={() => {
+                                  onMoveNote(actionsNote.id, undefined);
+                                  actionsDialog.current?.close();
+                                }}
+                              >
+                                Top level
+                              </button>
+                            )}
+                            {validFoldersFor(actionsNote.id, actionsNote.parentId)
+                              .filter((candidate) => candidate.id !== actionsNote.parentId)
+                              .map((candidate) => (
+                                <button
+                                  key={candidate.id}
+                                  type="button"
+                                  className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm text-left truncate hover:bg-black/5 dark:hover:bg-white/10"
+                                  onClick={() => {
+                                    onMoveNote(actionsNote.id, candidate.id);
+                                    actionsDialog.current?.close();
+                                  }}
+                                >
+                                  <Folder size={14} className="flex-shrink-0 opacity-70" aria-hidden="true" />
+                                  <span className="truncate">{candidate.title || 'Untitled Folder'}</span>
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {!actionsNote.isFolder && (
+                      <>
+                        <button
+                          type="button"
+                          aria-expanded={tagEditorNoteId === actionsNote.id}
+                          onClick={() =>
+                            setTagEditorNoteId(tagEditorNoteId === actionsNote.id ? undefined : actionsNote.id)
+                          }
+                        >
+                          <Tag size={17} aria-hidden="true" /> Edit tags
+                        </button>
+                        {tagEditorNoteId === actionsNote.id && (
+                          <TagEditor
+                            tags={actionsNote.tags ?? []}
+                            allTags={allTags}
+                            dismissOnOutsideClick={false}
+                            onChange={(tags) => onUpdateTags(tags, actionsNote.id)}
+                            onClose={() => setTagEditorNoteId(undefined)}
+                          />
+                        )}
+                        <button
+                          type="button"
                           onClick={() => {
-                            onMoveNote(actionsNote.id, undefined);
                             actionsDialog.current?.close();
+                            onExport(actionsNote.id);
                           }}
                         >
-                          Top level
+                          <FileDown size={17} aria-hidden="true" /> Export note
                         </button>
-                      )}
-                      {validParentsFor(actionsNote.id, actionsNote.parentId)
-                        .filter((candidate) => candidate.id !== actionsNote.parentId)
-                        .map((candidate) => (
-                          <button
-                            key={candidate.id}
-                            type="button"
-                            className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm text-left truncate hover:bg-black/5 dark:hover:bg-white/10"
-                            onClick={() => {
-                              onMoveNote(actionsNote.id, candidate.id);
-                              expandIds([candidate.id]);
-                              actionsDialog.current?.close();
-                            }}
-                          >
-                            <CornerDownRight size={14} className="flex-shrink-0 opacity-60" aria-hidden="true" />
-                            <span className="truncate">{candidate.title || 'Untitled Note'}</span>
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </>
-              )}
-              <button type="button" aria-expanded={tagEditorNoteId === actionsNote.id}
-                onClick={() => setTagEditorNoteId(tagEditorNoteId === actionsNote.id ? undefined : actionsNote.id)}>
-                <Tag size={17} aria-hidden="true" /> Edit tags
-              </button>
-              {tagEditorNoteId === actionsNote.id && <TagEditor tags={actionsNote.tags ?? []} allTags={allTags}
-                dismissOnOutsideClick={false} onChange={(tags) => onUpdateTags(tags, actionsNote.id)}
-                onClose={() => setTagEditorNoteId(undefined)} />}
-              <button type="button" onClick={() => {
-                actionsDialog.current?.close();
-                onExport(actionsNote.id);
-              }}><FileDown size={17} aria-hidden="true" /> Export note</button>
-              <button type="button" className="phone-delete-note" onClick={() => {
-                if (!window.confirm(`Delete “${actionsNote.title || 'Untitled Note'}”?`)) return;
-                actionsDialog.current?.close();
-                onDeleteNote(actionsNote.id);
-              }}><Trash2 size={17} aria-hidden="true" /> Delete note</button>
-            </div>}
-          </div>
-        </dialog>}
-
-        {/* App shortcuts */}
-        <div className={`notes-list-shortcuts p-3 border-t border-surface-subtle-light dark:border-surface-subtle-dark flex-shrink-0${isPhone ? '' : ' space-y-1.5'}`}>
-          <button type="button" onClick={onOpenSettings} aria-label="Open settings"
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark border border-surface-subtle-light dark:border-surface-subtle-dark transition active:scale-95">
-            <Settings size={14} />
-            <span>Settings</span>
-          </button>
-          {onOpenSync && (
-            <button
-              onClick={onOpenSync} aria-label={isSyncing ? 'Syncing notes' : 'Cross-device sync'}
-              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark border border-surface-subtle-light dark:border-surface-subtle-dark transition active:scale-95"
-            >
-              <div className="flex items-center gap-2">
-                <Cloud className={`w-3.5 h-3.5 ${accountSyncActive || syncVaultKey ? 'text-emerald-500' : 'text-violet-500'}`} />
-                <span>
-                  {isSyncing
-                    ? 'Syncing notes…'
-                    : accountSyncActive
-                    ? 'Account Sync: Active'
-                    : syncVaultKey
-                      ? 'Cross-Device Sync: Active'
-                      : 'Enable Cross-Device Sync'}
-                </span>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="phone-delete-note"
+                      onClick={() => {
+                        actionsDialog.current?.close();
+                        confirmDelete(actionsNote);
+                      }}
+                    >
+                      <Trash2 size={17} aria-hidden="true" />{' '}
+                      {actionsNote.isFolder ? 'Delete folder' : 'Delete note'}
+                    </button>
+                  </div>
+                )}
               </div>
-              {(accountSyncActive || syncVaultKey) && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              )}
-            </button>
+            </dialog>
           )}
 
-          {onDownloadApp && (
+          {/* App shortcuts */}
+          <div className={`notes-list-shortcuts p-3 border-t border-surface-subtle-light dark:border-surface-subtle-dark flex-shrink-0${isPhone ? '' : ' space-y-1.5'}`}>
             <button
-              onClick={onDownloadApp} aria-label="Download app on home screen"
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl bg-violet-50 text-violet-700 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-300 dark:hover:bg-violet-900/50 border border-violet-200/50 dark:border-violet-800/40 transition active:scale-95"
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open settings"
+              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark border border-surface-subtle-light dark:border-surface-subtle-dark transition active:scale-95"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download App on Home Screen</span>
+              <Settings size={14} />
+              <span>Settings</span>
             </button>
-          )}
+            {onOpenSync && (
+              <button
+                onClick={onOpenSync}
+                aria-label={isSyncing ? 'Syncing notes' : 'Cross-device sync'}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark border border-surface-subtle-light dark:border-surface-subtle-dark transition active:scale-95"
+              >
+                <div className="flex items-center gap-2">
+                  <Cloud className={`w-3.5 h-3.5 ${accountSyncActive || syncVaultKey ? 'text-emerald-500' : 'text-violet-500'}`} />
+                  <span>
+                    {isSyncing
+                      ? 'Syncing notes…'
+                      : accountSyncActive
+                        ? 'Account Sync: Active'
+                        : syncVaultKey
+                          ? 'Cross-Device Sync: Active'
+                          : 'Enable Cross-Device Sync'}
+                  </span>
+                </div>
+                {(accountSyncActive || syncVaultKey) && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                )}
+              </button>
+            )}
+
+            {onDownloadApp && (
+              <button
+                onClick={onDownloadApp}
+                aria-label="Download app on home screen"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl bg-violet-50 text-violet-700 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-300 dark:hover:bg-violet-900/50 border border-violet-200/50 dark:border-violet-800/40 transition active:scale-95"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download App on Home Screen</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-    </aside>
+      </aside>
     </>
   );
 };

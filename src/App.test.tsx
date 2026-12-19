@@ -220,9 +220,10 @@ describe('note persistence in the workspace', () => {
     expect(readOfflineAccountId()).toBeNull();
   });
 
-  it('nests notes via drag-and-drop, unnests to root, and promotes children when deleting a parent', async () => {
-    await saveNote(note('parent', 'Parent Note'));
-    await saveNote(note('child', 'Child Note'));
+  it('forms named folders on drag-and-drop, opens nested columns, shows note counts, and promotes children on delete', async () => {
+    await saveNote(note('note-a', 'Note A'));
+    await saveNote(note('note-b', 'Note B'));
+    await saveNote(note('note-c', 'Note C'));
     await mount();
 
     const makeTransfer = () => {
@@ -239,51 +240,100 @@ describe('note persistence in the workspace', () => {
       Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
       act(() => { el.dispatchEvent(event); });
     };
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
 
-    const parentRow = () => container.querySelector<HTMLElement>('[data-note-drop-id="parent"]')!;
-    const childRow = () => container.querySelector<HTMLElement>('[data-note-drop-id="child"]')!;
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-note-drop-id="${id}"]`)!;
 
-    const transfer = makeTransfer();
-    fireDrag(childRow(), 'dragstart', transfer);
-    fireDrag(parentRow(), 'dragover', transfer);
-    fireDrag(parentRow(), 'drop', transfer);
-    fireDrag(childRow(), 'dragend', transfer);
+    // 1. Dragging Note A onto Note B opens the Create folder popup.
+    const t1 = makeTransfer();
+    fireDrag(row('note-a'), 'dragstart', t1);
+    fireDrag(row('note-b'), 'dragover', t1);
+    fireDrag(row('note-b'), 'drop', t1);
+    fireDrag(row('note-a'), 'dragend', t1);
 
+    const folderInput = container.querySelector<HTMLInputElement>('input[aria-label="Folder name"]');
+    expect(folderInput).toBeTruthy();
+    await act(async () => {
+      setInputValue(folderInput!, 'Work');
+      folderInput!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect((await getNoteById('child'))?.parentId).toBe('parent');
-    expect(container.querySelector('[aria-label="Collapse sub-notes of Parent Note"]')).toBeTruthy();
 
-    // Unnest via the top-level drop zone.
-    const unnestTransfer = makeTransfer();
-    fireDrag(childRow(), 'dragstart', unnestTransfer);
+    const workFolderEl = container.querySelector<HTMLElement>('[data-folder="true"]')!;
+    expect(workFolderEl).toBeTruthy();
+    const workId = workFolderEl.dataset.noteDropId!;
+    expect((await getNoteById(workId))?.isFolder).toBe(true);
+    expect((await getNoteById(workId))?.title).toBe('Work');
+    expect((await getNoteById('note-a'))?.parentId).toBe(workId);
+    expect((await getNoteById('note-b'))?.parentId).toBe(workId);
+    expect(workFolderEl.querySelector('.folder-count-badge')?.textContent).toBe('2');
+
+    // Second column opened automatically on the right with Note A and Note B inside.
+    const col1 = container.querySelector<HTMLElement>(`[data-column-index="1"][data-column-parent-id="${workId}"]`)!;
+    expect(col1).toBeTruthy();
+    expect(col1.querySelector('[data-note-drop-id="note-a"]')).toBeTruthy();
+    expect(col1.querySelector('[data-note-drop-id="note-b"]')).toBeTruthy();
+
+    // 2. Dragging Note C onto the Work folder adds it directly without opening a popup.
+    const t2 = makeTransfer();
+    fireDrag(row('note-c'), 'dragstart', t2);
+    fireDrag(row(workId), 'dragover', t2);
+    fireDrag(row(workId), 'drop', t2);
+    fireDrag(row('note-c'), 'dragend', t2);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+
+    expect(container.querySelector('input[aria-label="Folder name"]')).toBeNull();
+    expect((await getNoteById('note-c'))?.parentId).toBe(workId);
+    expect(row(workId).querySelector('.folder-count-badge')?.textContent).toBe('3');
+
+    // 3. Dragging Note A onto Note B inside Work creates a nested subfolder "Q4" and opens column 3.
+    const t3 = makeTransfer();
+    fireDrag(col1.querySelector('[data-note-drop-id="note-a"]')!, 'dragstart', t3);
+    fireDrag(col1.querySelector('[data-note-drop-id="note-b"]')!, 'dragover', t3);
+    fireDrag(col1.querySelector('[data-note-drop-id="note-b"]')!, 'drop', t3);
+    fireDrag(col1.querySelector('[data-note-drop-id="note-a"]')!, 'dragend', t3);
+
+    const subInput = container.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
+    expect(subInput).toBeTruthy();
+    await act(async () => {
+      setInputValue(subInput, 'Q4');
+      subInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+
+    const q4El = col1.querySelector<HTMLElement>('[data-folder="true"]')!;
+    const q4Id = q4El.dataset.noteDropId!;
+    expect((await getNoteById(q4Id))?.parentId).toBe(workId);
+    expect(q4El.querySelector('.folder-count-badge')?.textContent).toBe('2');
+    expect(row(workId).querySelector('.folder-count-badge')?.textContent).toBe('3');
+
+    const col2 = container.querySelector<HTMLElement>(`[data-column-index="2"][data-column-parent-id="${q4Id}"]`)!;
+    expect(col2).toBeTruthy();
+    expect(col2.querySelector('[data-note-drop-id="note-a"]')).toBeTruthy();
+
+    // 4. Dragging Note C to the root drop zone moves it back to top level.
+    const t4 = makeTransfer();
+    fireDrag(row('note-c'), 'dragstart', t4);
     const rootZone = container.querySelector<HTMLElement>('[data-root-drop-zone="true"]')!;
     expect(rootZone).toBeTruthy();
-    fireDrag(rootZone, 'dragover', unnestTransfer);
-    fireDrag(rootZone, 'drop', unnestTransfer);
+    fireDrag(rootZone, 'dragover', t4);
+    fireDrag(rootZone, 'drop', t4);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect((await getNoteById('child'))?.parentId).toBeUndefined();
+    expect((await getNoteById('note-c'))?.parentId).toBeUndefined();
+    expect(row(workId).querySelector('.folder-count-badge')?.textContent).toBe('2');
 
-    // Re-nest via the accessible Parent note select, then delete parent and confirm child survives at top level.
-    await act(async () => {
-      childRow().querySelector<HTMLButtonElement>('h3 button')!.click();
-    });
-    const details = container.querySelector<HTMLDetailsElement>('.notes-list-actions')!;
-    details.open = true;
-    const select = details.querySelector<HTMLSelectElement>('select[aria-label="Parent note"]')!;
-    await act(async () => {
-      select.value = 'parent';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect((await getNoteById('child'))?.parentId).toBe('parent');
-
+    // 5. Deleting folder Q4 promotes its children to Work without losing them.
     vi.stubGlobal('confirm', () => true);
     await act(async () => {
-      parentRow().querySelector<HTMLButtonElement>('[aria-label="Delete note"]')!.click();
+      q4El.querySelector<HTMLButtonElement>('[aria-label="Delete folder"]')!.click();
     });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect(await getNoteById('parent')).toBeUndefined();
-    expect(await getNoteById('child')).toBeDefined();
-    expect((await getNoteById('child'))?.parentId).toBeUndefined();
+    expect(await getNoteById(q4Id)).toBeUndefined();
+    expect((await getNoteById('note-a'))?.parentId).toBe(workId);
+    expect((await getNoteById('note-b'))?.parentId).toBe(workId);
   });
 });
