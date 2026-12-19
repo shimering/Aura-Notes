@@ -422,6 +422,41 @@ it('flushes rapid pen strokes on lift without clearing either layer, even with r
   expect(ctx.clearRect).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['pointermove', -1, 5, 1],
+  ['pointerdown', 2, 3, 2],
+  ['pointerdown', 5, 32, 5],
+] as const)('erases on held S Pen contact via %s button %i and returns to ink', (type, button, buttons, barrel) => {
+  const canvas = container.querySelector('.ink-canvas')!;
+  const draw = () => {
+    pointer(canvas, 'pointerdown', 40, 40, 'pen', 1);
+    pointer(canvas, 'pointermove', 50, 50, 'pen', 1);
+    pointer(canvas, 'pointerup', 50, 50, 'pen');
+  };
+  const pen = (kind: string, changed: number, mask: number, pressure: number) => {
+    const event = new MouseEvent(kind, {
+      bubbles: true, cancelable: true, button: changed, buttons: mask, clientX: 40, clientY: 40
+    });
+    Object.assign(event, { pointerType: 'pen', pointerId: 1, isPrimary: true, pressure });
+    act(() => canvas.dispatchEvent(event));
+  };
+  draw();
+  expect(onChangeStrokes.mock.lastCall?.[0]).toHaveLength(1);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    pen('pointermove', barrel, buttons & ~1, 0);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(onChangeStrokes).toHaveBeenCalledTimes(1);
+    pen(type, button, buttons, 0.5);
+    pen('pointerup', barrel, 0, 0);
+    expect(onChangeStrokes.mock.lastCall?.[0]).toHaveLength(0);
+    draw();
+    expect(onChangeStrokes.mock.lastCall?.[0]).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('keeps an iPad Pencil stroke open through zero force and records dots without hover ink', () => {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
   act(() => root.render(<InkCanvas noteId="ipad" defaultTool="pen" strokes={[]}

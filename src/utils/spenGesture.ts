@@ -99,7 +99,7 @@ export function createSpenGesture({
       return;
     }
 
-    if (!barrelChanged && kind === 'up') tipDown = false;
+    if (kind === 'up' && (!barrelChanged || buttons === 0)) tipDown = false;
     else if (pressure > 0 || (kind === 'down' && button === 0 && !barrel)) tipDown = true;
     else if (kind === 'move' && (!tipBit || button === 0)) tipDown = false;
 

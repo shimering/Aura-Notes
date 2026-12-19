@@ -2580,7 +2580,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const handlePointerDown = (e: React.PointerEvent) => {
     canvasPointerType.current = e.pointerType;
     const pen = e.pointerType === 'pen';
-    if (e.button !== 0 || (!pen && isPinchingRef.current) || transformDragRef.current || selectionPointerRef.current !== null) return;
+    // With the barrel held, Android can report tip contact as a move
+    // (button -1) or a secondary/eraser down. Still require real contact.
+    const heldEraser = pen && isSpenEraserArmedRef.current;
+    if (e.button !== 0 && !heldEraser) return;
+    if ((!pen && isPinchingRef.current) || transformDragRef.current || selectionPointerRef.current !== null) return;
     if (pen && !spenTipDownRef.current) return;
     const target = e.target as Element;
     if (isInkUiTarget(target) || (!pen && !arrowModeRef.current && target.closest('a[href]'))) return;
