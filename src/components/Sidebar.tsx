@@ -24,7 +24,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { NOTE_TEMPLATES } from '../utils/templates';
-import { sanitizeNoteHtml } from '../utils/noteHtml';
 import { notePages } from '../utils/notePages';
 import {
   buildNoteTree,
@@ -559,22 +558,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     rowEl.addEventListener('touchmove', onTouchMove, { passive: false });
   };
 
-  const stripHtml = (html: string) => {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = sanitizeNoteHtml(html);
-    return tmp.textContent || tmp.innerText || '';
-  };
-
-  const formatDate = (timestamp: number) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const isToday = date.toDateString() === now.toDateString();
-    if (isToday) {
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  };
-
   const confirmDelete = (note: Note) => {
     const title = note.title || (note.isFolder ? 'Untitled Folder' : 'Untitled Note');
     const message = note.isFolder
@@ -596,13 +579,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const isActive = !isFolder && note.id === activeNoteId;
     const isFolderOpen = isFolder && activeFolderPath[colIndex] === note.id;
     const folderCount = isFolder ? countNotesInFolder(notes, note.id) : 0;
-    const pages = isFolder ? [] : notePages(note);
-    const preview = isFolder
-      ? ''
-      : isPhone
-        ? pages.map((page) => stripHtml(page.content).trim() || page.recognizedText?.trim()).find(Boolean)
-        : stripHtml(note.content).trim();
-    const hasInk = !isFolder && pages.some((page) => page.inkStrokes?.length);
     const title = note.title || (isFolder ? 'Untitled Folder' : 'Untitled Note');
 
     const rowDragProps = canDragNotes
@@ -733,11 +709,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <ChevronRight size={15} className="flex-shrink-0 opacity-60" aria-hidden="true" />
                 )}
               </span>
-              {!isFolder && (
-                <span className="phone-note-preview">
-                  {preview || (hasInk ? 'Handwritten note' : 'Empty note')}
-                </span>
-              )}
               {showParentCrumb && (
                 <span className="note-parent-crumb">
                   <CornerDownRight size={11} aria-hidden="true" /> in {showParentCrumb}
@@ -758,9 +729,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <Ellipsis size={20} aria-hidden="true" />
               </button>
-              {!isFolder && (
-                <time dateTime={new Date(note.updatedAt).toISOString()}>{formatDate(note.updatedAt)}</time>
-              )}
             </div>
           </div>
         ) : (() => {
@@ -779,7 +747,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 closeRowActions(true);
               }
             }}
-            className={`group relative p-3 rounded-2xl cursor-pointer transition-all ${
+            className={`group relative px-3 py-1 rounded-2xl cursor-pointer transition-all ${
               isFolder
                 ? `folder-row${isFolderOpen ? ' note-row-active ring-1 ring-violet-500/45 dark:ring-violet-400/50' : ' hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'}`
                 : isActive
@@ -933,36 +901,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
 
-            {!isFolder && (
-              <>
-                <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark line-clamp-2 mt-1 leading-relaxed">
-                  {preview || (hasInk ? 'Handwritten note...' : 'Empty note')}
-                </p>
-
-                {showParentCrumb && (
-                  <p className="note-parent-crumb mt-1">
-                    <CornerDownRight size={11} aria-hidden="true" /> in {showParentCrumb}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-between mt-2 pt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
-                  <span>{formatDate(note.updatedAt)}</span>
-                  <div className="flex items-center gap-1.5">
-                    {hasInk && (
-                      <span
-                        title="Contains Apple Pencil / S Pen handwriting"
-                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 font-medium"
-                      >
-                        <PenIcon className="w-2.5 h-2.5" />
-                        Ink
-                      </span>
-                    )}
-                    {note.pinned && (
-                      <Pin className="w-3 h-3 text-amber-500 fill-amber-500" />
-                    )}
-                  </div>
-                </div>
-              </>
+            {showParentCrumb && (
+              <p className="note-parent-crumb">
+                <CornerDownRight size={11} aria-hidden="true" /> in {showParentCrumb}
+              </p>
             )}
           </div>
           );

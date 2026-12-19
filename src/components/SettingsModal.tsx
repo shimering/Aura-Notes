@@ -37,6 +37,17 @@ const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   </h4>
 );
 
+const opacityKey = 'aura.menuOpacity';
+const defaultOpacity = 25;
+
+function readOpacity() {
+  try {
+    const value = Number(localStorage.getItem(opacityKey));
+    if (value >= 10 && value <= 100) return value;
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  return defaultOpacity;
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
@@ -46,6 +57,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isSyncing,
   onOpenSync
 }) => {
+  // Keep this device's glass preference active even while Settings is closed.
+  const [opacity, setOpacity] = React.useState(readOpacity);
+  React.useLayoutEffect(() => {
+    const style = document.documentElement.style;
+    style.setProperty('--menu-opacity', opacity + '%');
+    return () => { style.removeProperty('--menu-opacity'); };
+  }, [opacity]);
+
   if (!isOpen) return null;
 
   return (
@@ -121,6 +140,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            <div className="rounded-2xl p-3 bg-[var(--lg-surface)]">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <label htmlFor="menu-opacity">Menu and bar opacity</label>
+                <output htmlFor="menu-opacity" className="tabular-nums">{opacity}%</output>
+              </div>
+              <input id="menu-opacity" type="range" min="10" max="100" step="1"
+                className="block w-full h-10 accent-violet-600"
+                value={opacity} aria-valuetext={opacity + '%'}
+                onChange={event => {
+                  const next = event.currentTarget.valueAsNumber;
+                  setOpacity(next);
+                  try { localStorage.setItem(opacityKey, String(next)); }
+                  catch { /* Keep the live setting for this session. */ }
+                }} />
+              <div className="flex justify-between text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
+                <span>More transparent</span><span>More opaque</span>
+              </div>
+            </div>
           </section>
 
           {/* Stylus defaults */}

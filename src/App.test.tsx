@@ -112,6 +112,33 @@ describe('note persistence in the workspace', () => {
     expect(title.selectionStart).toBe(0);
   });
 
+  it.each([390, 1280])('shows only the note title at width %i', async width => {
+    vi.stubGlobal('innerWidth', width);
+    await saveNote(note('title-only', 'First note'));
+    await mount();
+    const row = container.querySelector('[data-note-drop-id="title-only"]');
+    expect(row?.textContent?.trim()).toBe('First note');
+    expect(row?.querySelector('[aria-label="Actions for First note"]')).toBeTruthy();
+  });
+
+  it('previews menu opacity and restores it after remounting', async () => {
+    await saveNote(note('first'));
+    await mount();
+    const opacity = () => document.documentElement.style.getPropertyValue('--menu-opacity');
+    expect(opacity()).toBe('25%');
+    await act(async () => button('Settings').click());
+    const slider = container.querySelector<HTMLInputElement>('#menu-opacity')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '41');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(opacity()).toBe('41%');
+    await act(async () => root.render(null));
+    expect(opacity()).toBe('');
+    await mount();
+    expect(opacity()).toBe('41%');
+  });
+
   it('saves empty folders and subfolders without moving the current note', async () => {
     await saveNote(note('existing'));
     await mount();
