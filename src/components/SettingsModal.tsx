@@ -18,6 +18,8 @@ interface SettingsModalProps {
   onClose: () => void;
   settings: AppSettings;
   onUpdateSettings: (updates: Partial<AppSettings>) => Promise<void>;
+  accountSyncActive: boolean;
+  isSyncing: boolean;
   onOpenSync: () => void;
 }
 
@@ -40,6 +42,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   settings,
   onUpdateSettings,
+  accountSyncActive,
+  isSyncing,
   onOpenSync
 }) => {
   if (!isOpen) return null;
@@ -291,16 +295,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Sync */}
           <section className="space-y-2.5">
-            <SectionTitle>Sync</SectionTitle>
+            <SectionTitle>Cross-device sync</SectionTitle>
             <div className="flex items-center justify-between p-3 rounded-2xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60">
               <div>
                 <p className="text-xs font-semibold text-ink-light dark:text-ink-dark flex items-center gap-1.5">
                   <Cloud className="w-3.5 h-3.5 text-violet-500" />
-                  {settings.syncVaultKey ? 'Cloud Vault Connected' : 'Cloud Vault Not Connected'}
+                  {isSyncing ? 'Syncing notes…' : accountSyncActive ? 'Account sync active' : settings.syncVaultKey ? 'Cloud Vault Connected' : 'Cloud Vault Not Connected'}
                 </p>
                 <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
-                  {settings.syncVaultKey
-                    ? `Vault: ${settings.syncVaultKey}`
+                  {accountSyncActive ? 'Notes sync across your signed-in devices' : settings.syncVaultKey
+                    ? 'Notes sync with your paired devices'
                     : 'Pair devices to mirror notes and ink automatically'}
                 </p>
               </div>
@@ -311,7 +315,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-sm transition active:scale-95"
               >
-                {settings.syncVaultKey ? 'Manage' : 'Connect'}
+                {accountSyncActive || settings.syncVaultKey ? 'Manage' : 'Connect'}
               </button>
             </div>
           </section>

@@ -3574,7 +3574,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
           {isSpenLogOpen && (
             <div
               data-ink-ui="spen-log"
-              className="w-[22rem] max-w-[85vw] rounded-xl bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating text-[10px] text-ink-light dark:text-ink-dark"
+              className="w-[22rem] max-w-[85vw] rounded-xl glass-panel backdrop-blur-md border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating text-[10px] text-ink-light dark:text-ink-dark"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-surface-subtle-light dark:border-surface-subtle-dark">
                 <span className="font-semibold uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">

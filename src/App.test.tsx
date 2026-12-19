@@ -112,6 +112,54 @@ describe('note persistence in the workspace', () => {
     expect(title.selectionStart).toBe(0);
   });
 
+  it('saves empty folders and subfolders without moving the current note', async () => {
+    await saveNote(note('existing'));
+    await mount();
+    for (const label of ['New folder', 'New folder in New Folder']) {
+      await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+      await act(async () => button('Create Folder').click());
+    }
+    const folders = [...container.querySelectorAll<HTMLElement>('[data-folder="true"]')];
+    expect(folders).toHaveLength(2);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    const [parent, child] = await Promise.all(folders.map(el => getNoteById(el.dataset.noteDropId!)));
+    expect(parent?.isFolder).toBe(true);
+    expect(child?.parentId).toBe(parent?.id);
+    expect((await getNoteById('existing'))?.parentId).toBeUndefined();
+  });
+
+  it('targets the selected row for tags and export and keeps sync in settings', async () => {
+    await saveNote(note('first'));
+    await saveNote(note('second'));
+    await mount();
+    expect(container.querySelector('.notes-list-actions, [aria-label="Cross-device sync"]')).toBeNull();
+    const id = container.querySelector('[aria-current="true"]')?.textContent === 'first' ? 'second' : 'first';
+    const click = (label: string) => act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    await click(`Actions for ${id}`);
+    await click('Edit tags');
+    const input = container.querySelector<HTMLInputElement>('[aria-label="New tag"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'research');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Add tag');
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = () => 'blob:test';
+      static revokeObjectURL = () => {};
+    });
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await click('Export note');
+      expect((download.mock.contexts[0] as HTMLAnchorElement).download).toBe(`${id}.md`);
+    } finally {
+      download.mockRestore();
+    }
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    expect((await getNoteById(id))?.tags).toEqual(['research']);
+    await click('Open settings');
+    expect(container.textContent).toContain('Cross-device sync');
+  });
+
   it('persists rapid changes to two different notes', async () => {
     await saveNote(note('first'));
     await saveNote(note('second'));

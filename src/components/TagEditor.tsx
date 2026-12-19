@@ -70,7 +70,7 @@ export const TagEditor: React.FC<TagEditorProps> = ({ tags, allTags, onChange, o
   return (
     <div
       ref={panelRef}
-      className="p-3 rounded-xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark"
+      className="p-3 rounded-xl glass-panel border border-surface-subtle-light dark:border-surface-subtle-dark"
     >
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-semibold text-ink-light dark:text-ink-dark flex items-center gap-1.5">

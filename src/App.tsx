@@ -693,7 +693,33 @@ export default function App() {
     runAutoSync();
   };
 
-  // Create a folder containing two notes (or a dragged item + target note)
+  const makeFolder = (folderName: string, parentId?: string): Note => {
+    const now = Date.now();
+    lastLocalEditTimeRef.current = now;
+    const folderId = `folder-${now}-${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      id: folderId,
+      title: folderName.trim() || 'Untitled Folder',
+      isFolder: true,
+      ...(parentId ? { parentId } : {}),
+      content: '',
+      inkStrokes: [],
+      tags: [],
+      color: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
+
+  const handleCreateFolder = (title: string, parentId?: string) => {
+    if (parentId && !notesRef.current.some(n => n.id === parentId && n.isFolder)) return null;
+    const folder = makeFolder(title, parentId);
+    notesRef.current = [folder, ...notesRef.current];
+    setNotes(notesRef.current);
+    scheduleSave(folder);
+    return folder.id;
+  };
+
   const handleCreateFolderFromNotes = (draggedId: string, targetId: string, folderName: string): string | null => {
     if (draggedId === targetId) return null;
     const list = notesRef.current;
@@ -704,21 +730,8 @@ export default function App() {
       return null;
     }
 
-    const now = Date.now();
-    lastLocalEditTimeRef.current = now;
-    const folderId = `folder-${now}-${Math.random().toString(36).slice(2, 8)}`;
-    const folder: Note = {
-      id: folderId,
-      title: folderName.trim() || 'Untitled Folder',
-      isFolder: true,
-      ...(targetNote.parentId ? { parentId: targetNote.parentId } : {}),
-      content: '',
-      inkStrokes: [],
-      tags: [],
-      color: '',
-      createdAt: now,
-      updatedAt: now,
-    };
+    const folder = makeFolder(folderName, targetNote.parentId);
+    const { id: folderId, updatedAt: now } = folder;
     const updatedDragged: Note = {
       ...draggedNote,
       parentId: folderId,
@@ -1084,6 +1097,7 @@ export default function App() {
           onDeleteNote={handleDeleteNote}
           onTogglePin={handleTogglePin}
           onMoveNote={handleMoveNote}
+          onCreateFolder={handleCreateFolder}
           onCreateFolderFromNotes={handleCreateFolderFromNotes}
           onRenameFolder={handleRenameFolder}
           isPhone={isPhone}
@@ -1092,13 +1106,8 @@ export default function App() {
           onToggleOpen={toggleSidebar}
           onUpdateTags={handleUpdateTags}
           onExport={handleExport}
-          isSaving={isSaving}
-          isSyncing={isSyncing}
           onOpenSettings={() => setIsSettingsModalOpen(true)}
           onDownloadApp={() => setIsInstallModalOpen(true)}
-          onOpenSync={() => setIsSyncModalOpen(true)}
-          syncVaultKey={settings.syncVaultKey}
-          accountSyncActive={!!account}
           searchInputRef={searchInputRef}
         />
 
@@ -1262,6 +1271,8 @@ export default function App() {
         onClose={() => setIsSettingsModalOpen(false)}
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
+        accountSyncActive={!!account}
+        isSyncing={isSyncing}
         onOpenSync={() => setIsSyncModalOpen(true)}
       />
     </div>

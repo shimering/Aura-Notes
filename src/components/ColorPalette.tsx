@@ -37,7 +37,7 @@ export const ColorPalette: React.FC<ColorPaletteProps> = ({
 
   return (
     <div 
-      className="p-3 w-64 bg-surface-light dark:bg-surface-dark rounded-2xl shadow-xl border border-surface-subtle-light dark:border-surface-subtle-dark select-none"
+      className="p-3 w-64 lg-sheet rounded-2xl shadow-xl border border-surface-subtle-light dark:border-surface-subtle-dark select-none"
       onMouseDown={(e) => e.preventDefault()}
     >
       {/* Tabs */}

@@ -185,7 +185,7 @@ const TRIGGER =
   'relative flex h-10 shrink-0 items-center justify-center rounded-xl transition active:scale-95 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark';
 const TRIGGER_OPEN = 'bg-surface-subtle-light dark:bg-surface-subtle-dark';
 const PANEL =
-  'absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 p-2 rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark bg-surface-light dark:bg-surface-dark animate-in fade-in duration-150';
+  'absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 p-2 rounded-2xl glass-panel shadow-floating border border-surface-subtle-light dark:border-surface-subtle-dark animate-in fade-in duration-150';
 const DIVIDER = 'h-6 w-px shrink-0 bg-surface-subtle-light dark:bg-surface-subtle-dark';
 
 const MenuHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (

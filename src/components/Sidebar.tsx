@@ -12,7 +12,7 @@ import {
   Settings,
   X,
   Download,
-  Cloud,
+  FolderPlus,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -37,12 +37,10 @@ import {
 } from '../utils/noteHierarchy';
 import { TagEditor } from './TagEditor';
 
-interface PendingFolderPrompt {
-  draggedId: string;
-  targetId: string;
-  columnIndex: number;
-  initialName: string;
-}
+type PendingFolderPrompt = { columnIndex: number } & (
+  | { kind: 'empty'; parentId?: string }
+  | { kind: 'group'; draggedId: string; targetId: string }
+);
 
 interface SidebarProps {
   notes: Note[];
@@ -52,21 +50,17 @@ interface SidebarProps {
   onDeleteNote: (id: string) => void;
   onTogglePin: (id: string) => void;
   onMoveNote?: (noteId: string, parentId?: string) => void;
+  onCreateFolder: (title: string, parentId?: string) => string | null;
   onCreateFolderFromNotes?: (draggedId: string, targetId: string, folderName: string) => string | null;
   onRenameFolder?: (folderId: string, title: string) => void;
   onUpdateTags: (tags: string[], noteId?: string) => void;
   onExport: (noteId?: string) => void;
   onOpenSettings: () => void;
-  isSaving: boolean;
-  isSyncing: boolean;
   isPhone: boolean;
   isDrawer: boolean;
   isOpen: boolean;
   onToggleOpen: () => void;
   onDownloadApp?: () => void;
-  onOpenSync?: () => void;
-  syncVaultKey?: string;
-  accountSyncActive?: boolean;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -78,21 +72,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteNote,
   onTogglePin,
   onMoveNote,
+  onCreateFolder,
   onCreateFolderFromNotes,
   onRenameFolder,
   onUpdateTags,
   onExport,
   onOpenSettings,
-  isSaving,
-  isSyncing,
   isPhone,
   isDrawer,
   isOpen,
   onToggleOpen,
   onDownloadApp,
-  onOpenSync,
-  syncVaultKey = '',
-  accountSyncActive = false,
   searchInputRef,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -131,7 +121,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const notesById = new Map(notes.map((n) => [n.id, n]));
   const actionsNote = notesById.get(actionsNoteId ?? '');
-  const activeNote = notes.find((n) => n.id === activeNoteId && !n.isFolder);
   const draggingNote = draggingNoteId ? notesById.get(draggingNoteId) : undefined;
   const renamingFolder = renamingFolderId ? notesById.get(renamingFolderId) : undefined;
 
@@ -320,7 +309,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       .filter(
         (candidate) =>
           candidate.isFolder &&
-          (candidate.id === currentParentId || canMoveNoteUnder(notes, noteId, candidate.id))
+          candidate.id !== currentParentId && canMoveNoteUnder(notes, noteId, candidate.id)
       )
       .sort((a, b) => (a.title || 'Untitled Folder').localeCompare(b.title || 'Untitled Folder'));
 
@@ -337,7 +326,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const openCreateFolderPrompt = (draggedId: string, targetId: string, columnIndex: number) => {
     setRenamingFolderId(null);
     setFolderNameInput('New Folder');
-    setPendingFolderPrompt({ draggedId, targetId, columnIndex, initialName: 'New Folder' });
+    setPendingFolderPrompt({ kind: 'group', draggedId, targetId, columnIndex });
+  };
+
+  const openEmptyFolderPrompt = (columnIndex: number, parentId?: string) => {
+    setRenamingFolderId(null);
+    setFolderNameInput('New Folder');
+    setPendingFolderPrompt({ kind: 'empty', columnIndex, parentId });
   };
 
   const openRenameFolderPrompt = (folder: Note) => {
@@ -356,10 +351,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     event.preventDefault();
     const trimmed = folderNameInput.trim() || 'Untitled Folder';
     if (pendingFolderPrompt) {
-      const { draggedId, targetId, columnIndex } = pendingFolderPrompt;
-      const newFolderId = onCreateFolderFromNotes?.(draggedId, targetId, trimmed) ?? null;
+      const { columnIndex } = pendingFolderPrompt;
+      const newFolderId = pendingFolderPrompt.kind === 'empty'
+        ? onCreateFolder(trimmed, pendingFolderPrompt.parentId)
+        : onCreateFolderFromNotes?.(pendingFolderPrompt.draggedId, pendingFolderPrompt.targetId, trimmed);
       closeFolderDialog();
       if (newFolderId) {
+        setSearchQuery('');
+        setSelectedTag(null);
         setOpenFolderPath([...activeFolderPath.slice(0, columnIndex), newFolderId]);
       }
     } else if (renamingFolderId) {
@@ -833,6 +832,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   title={isActionsExpanded ? 'Hide actions' : 'Show actions'}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setTagEditorNoteId(undefined);
                     setExpandedActionsNoteId(isActionsExpanded ? null : note.id);
                   }}
                   className="notes-row-actions-toggle min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-ink-muted-light dark:text-ink-muted-dark"
@@ -849,8 +849,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 id={rowActionsId}
                 role="group"
                 aria-label={`Actions for ${title}`}
-                className="notes-row-actions notes-row-actions-panel relative z-10 flex items-center justify-end gap-1 mt-1 pt-1 border-t border-black/10 dark:border-white/10"
+                className="notes-row-actions notes-row-actions-panel relative z-10 flex flex-wrap items-center justify-end gap-1 mt-1 pt-1 border-t border-black/10 dark:border-white/10"
               >
+                {!isFolder && (
+                  <>
+                    <button type="button" title="Edit tags" aria-label="Edit tags"
+                      aria-expanded={tagEditorNoteId === note.id}
+                      onClick={() => setTagEditorNoteId(tagEditorNoteId === note.id ? undefined : note.id)}>
+                      <Tag size={16} />
+                    </button>
+                    <button type="button" title="Export note" aria-label="Export note"
+                      onClick={() => { closeRowActions(); onExport(note.id); }}>
+                      <FileDown size={16} />
+                    </button>
+                  </>
+                )}
                 {isFolder && onRenameFolder && (
                   <button
                     type="button"
@@ -895,6 +908,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
+                {onMoveNote && (
+                  <select aria-label={`Move ${title} to folder`} value=""
+                    className="w-full min-w-0 rounded-lg px-2 py-2 text-xs bg-transparent"
+                    onChange={event => {
+                      closeRowActions();
+                      onMoveNote(note.id, event.target.value === 'root' ? undefined : event.target.value);
+                    }}>
+                    <option disabled value="">Move to folder…</option>
+                    {note.parentId && <option value="root">Top level</option>}
+                    {validFoldersFor(note.id, note.parentId).map(folder => (
+                      <option key={folder.id} value={folder.id}>{folder.title || 'Untitled Folder'}</option>
+                    ))}
+                  </select>
+                )}
+                {!isFolder && tagEditorNoteId === note.id && (
+                  <div className="w-full min-w-0">
+                    <TagEditor tags={note.tags ?? []} allTags={allTags}
+                      dismissOnOutsideClick={false}
+                      onChange={tags => onUpdateTags(tags, note.id)}
+                      onClose={() => setTagEditorNoteId(undefined)} />
+                  </div>
+                )}
               </div>
             )}
 
@@ -970,7 +1005,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           if (isFolderDialogOpen) return;
           if (isDrawer && event.key === 'Escape' && !event.defaultPrevented) onToggleOpen();
         }}
-        className={`${isDrawer ? 'fixed top-[var(--app-safe-top)]' : 'fixed lg:relative top-[var(--app-safe-top)] lg:top-auto'} bottom-0 left-0 z-40 flex-shrink-0 flex flex-col bg-surface-light dark:bg-surface-dark border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
+        className={`${isDrawer ? 'fixed top-[var(--app-safe-top)]' : 'fixed lg:relative top-[var(--app-safe-top)] lg:top-auto'} bottom-0 left-0 z-40 flex-shrink-0 flex flex-col border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
           isOpen
             ? isDrawer
               ? 'w-80 translate-x-0 opacity-100'
@@ -1033,7 +1068,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setIsTemplateMenuOpen(false);
                       templateMenuRef.current?.querySelector<HTMLButtonElement>('.notes-template-trigger')?.focus();
                     }}
-                    className="notes-template-menu absolute top-full right-0 mt-2 z-50 w-64 p-1.5 rounded-2xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating animate-in fade-in"
+                    className="notes-template-menu absolute top-full right-0 mt-2 z-50 w-64 p-1.5 rounded-2xl border border-surface-subtle-light dark:border-surface-subtle-dark shadow-floating animate-in fade-in"
                   >
                     <p className="px-2 py-1 text-[10px] uppercase tracking-wider text-ink-muted-light dark:text-ink-muted-dark">
                       New from template
@@ -1075,68 +1110,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
           </div>
-
-          {!isPhone && isOpen && activeNote && (
-            <details
-              key={activeNote.id}
-              className="notes-list-actions mx-3 mb-2 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60"
-              onToggle={(event) => {
-                if (!event.currentTarget.open) setTagEditorNoteId(undefined);
-              }}
-            >
-              <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
-                Note actions
-                {isSaving && <span className="float-right font-normal" role="status">Saving…</span>}
-              </summary>
-              <div className="space-y-2 px-3 pb-3">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="ribbon-command min-h-[44px]"
-                    aria-expanded={tagEditorNoteId === activeNote.id}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onClick={() => setTagEditorNoteId(tagEditorNoteId === activeNote.id ? undefined : activeNote.id)}
-                  >
-                    <Tag size={14} aria-hidden="true" /> Tags
-                  </button>
-                  <button type="button" className="ribbon-command min-h-[44px]" onClick={() => onExport()}>
-                    <FileDown size={14} aria-hidden="true" /> Export note
-                  </button>
-                </div>
-                {tagEditorNoteId === activeNote.id && (
-                  <TagEditor
-                    tags={activeNote.tags ?? []}
-                    allTags={allTags}
-                    onChange={onUpdateTags}
-                    onClose={() => setTagEditorNoteId(undefined)}
-                  />
-                )}
-                {onMoveNote && (
-                  <label className="block pt-1 text-xs">
-                    <span className="block mb-1 font-medium text-ink-muted-light dark:text-ink-muted-dark">
-                      Folder
-                    </span>
-                    <select
-                      aria-label="Folder"
-                      value={activeNote.parentId ?? ''}
-                      onChange={(event) => {
-                        const nextParent = event.target.value || undefined;
-                        onMoveNote(activeNote.id, nextParent);
-                      }}
-                      className="w-full min-h-[38px] rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/10 px-2.5 text-xs text-ink-light dark:text-ink-dark"
-                    >
-                      <option value="">Top level</option>
-                      {validFoldersFor(activeNote.id, activeNote.parentId).map((folder) => (
-                        <option key={folder.id} value={folder.id}>
-                          {folder.title || 'Untitled Folder'}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </div>
-            </details>
-          )}
 
           {/* Search Bar */}
           <div className="notes-list-search p-3">
@@ -1230,6 +1203,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {folderCount}
                         </span>
                       </div>
+                      <button type="button" className="notes-column-btn"
+                        aria-label={`New folder in ${folderTitle}`} title="New subfolder"
+                        onClick={() => openEmptyFolderPrompt(colIndex, folder.id)}>
+                        <FolderPlus size={16} aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         className="notes-column-btn"
@@ -1382,7 +1360,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       {pendingFolderPrompt ? 'Create folder' : 'Rename folder'}
                     </h2>
                     <p className="text-xs text-ink-muted-light dark:text-ink-muted-dark">
-                      {pendingFolderPrompt
+                      {pendingFolderPrompt?.kind === 'empty' ? 'Enter a name for your new folder.' : pendingFolderPrompt
                         ? 'Group these notes together in a new folder.'
                         : 'Enter a new name for this folder.'}
                     </p>
@@ -1493,7 +1471,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               </button>
                             )}
                             {validFoldersFor(actionsNote.id, actionsNote.parentId)
-                              .filter((candidate) => candidate.id !== actionsNote.parentId)
                               .map((candidate) => (
                                 <button
                                   key={candidate.id}
@@ -1571,29 +1548,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Settings size={14} />
               <span>Settings</span>
             </button>
-            {onOpenSync && (
-              <button
-                onClick={onOpenSync}
-                aria-label={isSyncing ? 'Syncing notes' : 'Cross-device sync'}
-                className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 text-ink-light dark:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark border border-surface-subtle-light dark:border-surface-subtle-dark transition active:scale-95"
-              >
-                <div className="flex items-center gap-2">
-                  <Cloud className={`w-3.5 h-3.5 ${accountSyncActive || syncVaultKey ? 'text-emerald-500' : 'text-violet-500'}`} />
-                  <span>
-                    {isSyncing
-                      ? 'Syncing notes…'
-                      : accountSyncActive
-                        ? 'Account Sync: Active'
-                        : syncVaultKey
-                          ? 'Cross-Device Sync: Active'
-                          : 'Enable Cross-Device Sync'}
-                  </span>
-                </div>
-                {(accountSyncActive || syncVaultKey) && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label="New folder"
+              title="New folder"
+              onClick={() => openEmptyFolderPrompt(0)}
+              className="w-full flex items-center gap-2 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold hover:bg-violet-500/10"
+            >
+              <FolderPlus size={16} />
+              <span>New folder</span>
+            </button>
 
             {onDownloadApp && (
               <button
