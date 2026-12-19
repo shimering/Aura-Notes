@@ -14,13 +14,23 @@ const left = { id: 'a', bounds: { x: 0, y: 0, width: 40, height: 40 } };
 const right = { id: 'b', bounds: { x: 140, y: 0, width: 40, height: 40 } };
 
 describe('arrow geometry', () => {
-  it('slides each endpoint along its attached edge toward the other object', () => {
+  it('pins each endpoint to the center of its attached edge', () => {
     const attached: NoteArrow = {
       ...arrow, startAnchor: { objectId: 'a', side: 'right' }, endAnchor: { objectId: 'b', side: 'left' },
     };
     const { start, end } = arrowGeometry(attached, [left, right]);
     expect(start).toEqual({ x: 40, y: 20 });
     expect(end).toEqual({ x: 140, y: 20 });
+  });
+
+  it('keeps an attached end centered even when the other object is diagonal', () => {
+    const lower = { id: 'c', bounds: { x: 140, y: 200, width: 40, height: 40 } };
+    const attached: NoteArrow = {
+      ...arrow, startAnchor: { objectId: 'a', side: 'right' }, endAnchor: { objectId: 'c', side: 'top' },
+    };
+    const { start, end } = arrowGeometry(attached, [left, lower]);
+    expect(start).toEqual({ x: 40, y: 20 });
+    expect(end).toEqual({ x: 160, y: 200 });
   });
 
   it('keeps a free end where the user drew it', () => {
@@ -42,7 +52,8 @@ describe('arrow geometry', () => {
     expect(Math.round(Math.abs(control.y))).toBe(22);
   });
 
-  it('snaps a nearby point onto the nearest object edge', () => {
+  it('snaps a nearby point to the center of the nearest object edge', () => {
+    expect(snapArrowPoint({ x: 52, y: 5 }, [left], 16)).toEqual({ point: { x: 40, y: 20 }, anchor: { objectId: 'a', side: 'right' } });
     expect(snapArrowPoint({ x: 52, y: 20 }, [left], 16)).toEqual({ point: { x: 40, y: 20 }, anchor: { objectId: 'a', side: 'right' } });
     expect(snapArrowPoint({ x: 90, y: 20 }, [left], 16)).toEqual({ point: { x: 90, y: 20 } });
   });
@@ -67,21 +78,21 @@ describe('arrow geometry', () => {
     expect(straight.bend).toBeUndefined();
   });
 
-  it('preserves a legacy snap side when the other end crosses behind it', () => {
+  it('preserves a legacy snap side and centers it when the other end crosses behind it', () => {
     const attached = lockArrowSides({ ...arrow, start: { x: 40, y: 23 }, startAnchor: { objectId: 'a' } }, [left]);
     expect(attached.startAnchor?.side).toBe('right');
-    expect(arrowGeometry({ ...attached, end: { x: -50, y: 27 } }, [left]).start).toEqual({ x: 40, y: 27 });
-    expect(arrowGeometry({ ...attached, end: { x: -50, y: 80 } }, [left]).start).toEqual({ x: 40, y: 40 });
+    expect(arrowGeometry({ ...attached, end: { x: -50, y: 27 } }, [left]).start).toEqual({ x: 40, y: 20 });
+    expect(arrowGeometry({ ...attached, end: { x: -50, y: 80 } }, [left]).start).toEqual({ x: 40, y: 20 });
   });
 
-  it('uses the same local edge after the object rotates and scales', () => {
+  it('uses the center of the same local edge after the object rotates and scales', () => {
     const rotated = { ...left, placement: { x: 100, y: 80, scale: 2, rotation: Math.PI / 2 } };
     const snap = snapArrowPoint({ x: 60, y: 165 }, [rotated], 16);
     expect(snap.anchor).toEqual({ objectId: 'a', side: 'right' });
     const { start } = arrowGeometry({
       ...arrow, start: snap.point, startAnchor: snap.anchor, end: { x: 52, y: 50 },
     }, [rotated]);
-    expect(start.x).toBeCloseTo(52);
+    expect(start.x).toBeCloseTo(60);
     expect(start.y).toBeCloseTo(160);
   });
 });

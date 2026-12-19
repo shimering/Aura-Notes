@@ -72,14 +72,12 @@ function arrowEndpoints(arrow: NoteArrow, targets: readonly ArrowTarget[]): { st
   const locked = lockArrowSides(arrow, targets);
   const startTarget = findTarget(targets, locked.startAnchor?.objectId);
   const endTarget = findTarget(targets, locked.endAnchor?.objectId);
-  const startAim = endTarget ? toPage(endTarget, center(endTarget.bounds)) : arrow.end;
-  const endAim = startTarget ? toPage(startTarget, center(startTarget.bounds)) : arrow.start;
   return {
     start: startTarget && locked.startAnchor?.side
-      ? toPage(startTarget, pointOnEdge(startTarget.bounds, toObject(startTarget, startAim), locked.startAnchor.side))
+      ? toPage(startTarget, edgeCenter(startTarget.bounds, locked.startAnchor.side))
       : arrow.start,
     end: endTarget && locked.endAnchor?.side
-      ? toPage(endTarget, pointOnEdge(endTarget.bounds, toObject(endTarget, endAim), locked.endAnchor.side))
+      ? toPage(endTarget, edgeCenter(endTarget.bounds, locked.endAnchor.side))
       : arrow.end,
   };
 }
@@ -129,6 +127,14 @@ function clamp(value: number, min: number, max: number) {
 
 const sides: ArrowSide[] = ['left', 'right', 'top', 'bottom'];
 
+function edgeCenter(bounds: Bounds, side: ArrowSide): Point {
+  const mid = center(bounds);
+  return {
+    x: side === 'left' ? bounds.x : side === 'right' ? bounds.x + bounds.width : mid.x,
+    y: side === 'top' ? bounds.y : side === 'bottom' ? bounds.y + bounds.height : mid.y,
+  };
+}
+
 function pointOnEdge(bounds: Bounds, point: Point, side: ArrowSide): Point {
   const right = bounds.x + bounds.width;
   const bottom = bounds.y + bounds.height;
@@ -144,7 +150,7 @@ function nearestEdge(bounds: Bounds, point: Point) {
     const distance = Math.hypot(edge.x - point.x, edge.y - point.y);
     // When two sides meet at a corner, prefer the side the pointer is farther outside.
     const normal = side === 'left' || side === 'right' ? Math.abs(edge.x - point.x) : Math.abs(edge.y - point.y);
-    return { point: edge, side, distance, normal };
+    return { point: edgeCenter(bounds, side), side, distance, normal };
   });
   return candidates.reduce((best, candidate) =>
     candidate.distance < best.distance || (candidate.distance === best.distance && candidate.normal > best.normal)
