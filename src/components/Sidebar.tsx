@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Note } from '../types/note';
 import {
   Plus,
@@ -107,6 +108,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [dropColumnKey, setDropColumnKey] = useState<string | null>(null);
   const [touchGhost, setTouchGhost] = useState<{ title: string; x: number; y: number } | null>(null);
+  const [isCoarsePointer, setIsCoarsePointer] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false
+  );
 
   const templateMenuRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
@@ -134,6 +140,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const dragIdRef = useRef<string | null>(null);
   const dropTargetRef = useRef<string | null>(null);
   const dropColumnRef = useRef<string | null>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
+  const suppressClickUntilRef = useRef(0);
   const touchHoldRef = useRef<{
     timer: ReturnType<typeof setTimeout> | null;
     noteId: string;
@@ -143,6 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     active: boolean;
     pointerId: number;
   } | null>(null);
+  const cancelActiveTouchHoldRef = useRef<(() => void) | null>(null);
   const notesRef = useRef(notes);
   notesRef.current = notes;
   const onMoveNoteRef = useRef(onMoveNote);
@@ -204,7 +213,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [isFolderDialogOpen]);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(pointer: coarse)');
+    setIsCoarsePointer(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setIsCoarsePointer(event.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
+      cancelActiveTouchHoldRef.current?.();
       if (touchHoldRef.current?.timer) clearTimeout(touchHoldRef.current.timer);
       touchHoldRef.current = null;
     };
@@ -269,7 +294,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     draggedId: string,
     targetId: string
   ): boolean => {
-    if (!onCreateFolderFromNotes || draggedId === targetId) return false;
+    if (!onCreateFolderRef.current || draggedId === targetId) return false;
     const dragged = list.find((n) => n.id === draggedId);
     const target = list.find((n) => n.id === targetId);
     if (!dragged || !target || target.isFolder) return false;
@@ -355,21 +380,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
     noteId: string,
     title: string
   ) => {
+    lastPointerTypeRef.current = event.pointerType;
     if (!canDragNotes || !event.isPrimary) return;
+
+    const rowEl = event.currentTarget;
+    // On coarse-pointer devices (e.g. iPad with Magic Keyboard trackpad), only
+    // enable native HTML5 draggable for mouse/trackpad pointers so touch/pen
+    // long-presses never trigger WebKit's native drag-lift preview.
+    if (event.pointerType === 'mouse') {
+      rowEl.draggable = true;
+      return;
+    }
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
     if ((event.target as Element).closest('.notes-row-actions, .phone-note-meta')) return;
 
+    const previousDraggable = rowEl.draggable;
+    rowEl.draggable = false;
     const startX = event.clientX;
     const startY = event.clientY;
     const pointerId = event.pointerId;
+    let currentX = startX;
+    let currentY = startY;
 
     const cancelHold = () => {
       const hold = touchHoldRef.current;
       if (hold?.timer) clearTimeout(hold.timer);
       touchHoldRef.current = null;
+      cancelActiveTouchHoldRef.current = null;
+      lastPointerTypeRef.current = null;
+      rowEl.draggable = previousDraggable && !isCoarsePointer;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('keydown', onKeyDown);
+      rowEl.removeEventListener('touchmove', onTouchMove);
     };
 
     const resolveDropTarget = (
@@ -406,18 +452,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return { rowId: null, colKey: null };
     };
 
+    const onTouchMove = (touchEvent: TouchEvent) => {
+      const hold = touchHoldRef.current;
+      if (!hold || !hold.active) return;
+      if (touchEvent.cancelable) touchEvent.preventDefault();
+    };
+
+    const onContextMenu = (ctxEvent: MouseEvent) => {
+      if (touchHoldRef.current) ctxEvent.preventDefault();
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== 'Escape') return;
+      const hold = touchHoldRef.current;
+      if (!hold?.active) return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      cancelHold();
+      clearDragState();
+    };
+
     const onMove = (moveEvent: PointerEvent) => {
       const hold = touchHoldRef.current;
       if (!hold || moveEvent.pointerId !== hold.pointerId) return;
+      currentX = moveEvent.clientX;
+      currentY = moveEvent.clientY;
       if (!hold.active) {
-        if (Math.hypot(moveEvent.clientX - hold.startX, moveEvent.clientY - hold.startY) >= 10) {
+        if (Math.hypot(currentX - hold.startX, currentY - hold.startY) >= 10) {
           cancelHold();
         }
         return;
       }
       if (moveEvent.cancelable) moveEvent.preventDefault();
-      setTouchGhost({ title: hold.title, x: moveEvent.clientX, y: moveEvent.clientY });
-      const { rowId, colKey } = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
+      setTouchGhost({ title: hold.title, x: currentX, y: currentY });
+      const { rowId, colKey } = resolveDropTarget(currentX, currentY);
       dropTargetRef.current = rowId;
       dropColumnRef.current = colKey;
       setDropTargetId(rowId);
@@ -428,10 +496,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const hold = touchHoldRef.current;
       if (!hold || upEvent.pointerId !== hold.pointerId) return;
       const wasActive = hold.active;
-      const rowId = dropTargetRef.current;
-      const colKey = dropColumnRef.current;
+      const resolved = wasActive
+        ? resolveDropTarget(upEvent.clientX, upEvent.clientY)
+        : { rowId: null, colKey: null };
+      const { rowId, colKey } = resolved;
       cancelHold();
       if (!wasActive) return;
+      suppressClickUntilRef.current = Date.now() + 350;
       clearDragState();
       if (rowId) {
         const target = notesRef.current.find((n) => n.id === rowId);
@@ -457,21 +528,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (wasActive) clearDragState();
     };
 
-    cancelHold();
+    cancelActiveTouchHoldRef.current?.();
     const timer = setTimeout(() => {
       const hold = touchHoldRef.current;
       if (!hold) return;
       hold.active = true;
       hold.timer = null;
       dragIdRef.current = noteId;
+      try {
+        rowEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable (e.g. synthetic test events).
+      }
       setDraggingNoteId(noteId);
-      setTouchGhost({ title, x: startX, y: startY });
+      setTouchGhost({ title, x: currentX, y: currentY });
     }, 350);
 
     touchHoldRef.current = { timer, noteId, title, startX, startY, active: false, pointerId };
+    cancelActiveTouchHoldRef.current = cancelHold;
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    rowEl.addEventListener('touchmove', onTouchMove, { passive: false });
   };
 
   const stripHtml = (html: string) => {
@@ -522,7 +603,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     const rowDragProps = canDragNotes
       ? {
-          draggable: true,
+          draggable: !isCoarsePointer && !touchGhost,
           'data-note-drop-id': note.id,
           'data-folder': isFolder ? 'true' : undefined,
           'data-open': isFolderOpen ? 'true' : undefined,
@@ -531,6 +612,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onPointerDown: (event: React.PointerEvent<HTMLDivElement>) =>
             handleRowPointerDown(event, note.id, title),
           onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
+            if (
+              touchHoldRef.current ||
+              lastPointerTypeRef.current === 'touch' ||
+              lastPointerTypeRef.current === 'pen'
+            ) {
+              event.preventDefault();
+              return;
+            }
             dragIdRef.current = note.id;
             setDraggingNoteId(note.id);
             event.dataTransfer.setData('application/x-aura-note-id', note.id);
@@ -570,7 +659,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             performDropOnRow(draggedId, note, colIndex);
             clearDragState();
           },
-          onDragEnd: clearDragState,
+          onDragEnd: (event: React.DragEvent<HTMLDivElement>) => {
+            if (isCoarsePointer) event.currentTarget.draggable = false;
+            lastPointerTypeRef.current = null;
+            clearDragState();
+          },
         }
       : {
           'data-note-drop-id': note.id,
@@ -579,6 +672,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         };
 
     const handleActivate = (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (suppressClickUntilRef.current > Date.now()) {
+        suppressClickUntilRef.current = 0;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (isFolder) {
         openFolderInColumn(note.id, colIndex);
       } else {
@@ -1037,6 +1136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ref={columnsRef}
             className="notes-columns"
             data-multi-column={!isFiltering && columns.length > 1 || undefined}
+            data-dragging-active={Boolean(touchGhost) || undefined}
           >
             {(isFiltering ? [undefined] : columns).map((parentId, colIndex) => {
               const colKey = parentId ?? 'root';
@@ -1183,14 +1283,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
           </div>
 
-          {touchGhost && (
+          {touchGhost && typeof document !== 'undefined' && createPortal(
             <div
               className="note-drag-ghost"
               aria-hidden="true"
-              style={{ left: `${touchGhost.x + 12}px`, top: `${touchGhost.y - 20}px` }}
+              style={{
+                left: `${touchGhost.x}px`,
+                top: `${Math.max(48, touchGhost.y)}px`,
+              }}
             >
               {touchGhost.title}
-            </div>
+            </div>,
+            document.body
           )}
 
           {isFolderDialogOpen && (

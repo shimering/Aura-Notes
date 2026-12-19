@@ -336,4 +336,94 @@ describe('note persistence in the workspace', () => {
     expect((await getNoteById('note-a'))?.parentId).toBe(workId);
     expect((await getNoteById('note-b'))?.parentId).toBe(workId);
   });
+
+  it('uses custom pointer drag on long press without native draggable, portals ghost to body, and drops cleanly', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(pointer: coarse)' || query === '(any-pointer: coarse)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    await saveNote(note('note-a', 'Note A'));
+    await saveNote(note('note-b', 'Note B'));
+    await mount();
+
+    await act(async () => button('Notes').click());
+
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-note-drop-id="${id}"]`)!;
+    expect(row('note-a').draggable).toBe(false);
+    expect(row('note-b').draggable).toBe(false);
+
+    const originalElementsFromPoint = document.elementsFromPoint;
+    let pointTargets: Element[] = [row('note-b')];
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: vi.fn(() => pointTargets),
+    });
+
+    const firePointer = (target: EventTarget, type: string, x: number, y: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+      Object.defineProperties(event, {
+        clientX: { value: x },
+        clientY: { value: y },
+        pointerId: { value: 7 },
+        pointerType: { value: 'touch' },
+        isPrimary: { value: true },
+      });
+      act(() => { target.dispatchEvent(event); });
+      return event;
+    };
+
+    try {
+      // 1. Long-press on Note A activates custom ghost portaled to document.body.
+      firePointer(row('note-a'), 'pointerdown', 40, 40);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 420)); });
+
+      const ghost = document.body.querySelector<HTMLElement>('.note-drag-ghost');
+      expect(ghost).toBeTruthy();
+      expect(ghost?.textContent).toBe('Note A');
+      expect(container.querySelector('#notes-sidebar .note-drag-ghost')).toBeNull();
+      expect(row('note-a').dataset.dragging).toBe('true');
+
+      // Native dragstart and touchmove scrolling are blocked during the touch drag.
+      const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
+      act(() => { row('note-a').dispatchEvent(dragStart); });
+      expect(dragStart.defaultPrevented).toBe(true);
+
+      const touchMove = new Event('touchmove', { bubbles: true, cancelable: true });
+      act(() => { row('note-a').dispatchEvent(touchMove); });
+      expect(touchMove.defaultPrevented).toBe(true);
+
+      // 2. Dragging over Note B highlights it, then moving off to empty space cancels the drop.
+      pointTargets = [row('note-b')];
+      firePointer(window, 'pointermove', 40, 140);
+      expect(row('note-b').dataset.dropTarget).toBe('true');
+
+      pointTargets = [];
+      firePointer(window, 'pointerup', 400, 400);
+      expect(container.querySelector('input[aria-label="Folder name"]')).toBeNull();
+      expect(document.body.querySelector('.note-drag-ghost')).toBeNull();
+
+      // 3. Long-press again, drag onto Note B, and release opens Create folder dialog.
+      pointTargets = [row('note-b')];
+      firePointer(row('note-a'), 'pointerdown', 40, 40);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 420)); });
+      firePointer(window, 'pointermove', 40, 140);
+      expect(row('note-b').dataset.dropTarget).toBe('true');
+      firePointer(window, 'pointerup', 40, 140);
+
+      expect(container.querySelector('input[aria-label="Folder name"]')).toBeTruthy();
+      expect(document.body.querySelector('.note-drag-ghost')).toBeNull();
+
+      // 4. Synthetic click right after drop does not activate the row button.
+      const clickAfterDrop = new MouseEvent('click', { bubbles: true, cancelable: true });
+      act(() => { row('note-a').querySelector('button')!.dispatchEvent(clickAfterDrop); });
+      expect(clickAfterDrop.defaultPrevented).toBe(true);
+    } finally {
+      Object.defineProperty(document, 'elementsFromPoint', {
+        configurable: true,
+        value: originalElementsFromPoint,
+      });
+    }
+  });
 });
