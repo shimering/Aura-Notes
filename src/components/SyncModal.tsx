@@ -147,13 +147,13 @@ export const SyncModal: React.FC<SyncModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200 select-none">
+    <div className="lg-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 select-none">
       <div 
-        className="w-full max-w-xl rounded-3xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="lg-modal-card w-full max-w-xl rounded-[28px] overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-6 pb-4 border-b border-surface-subtle-light dark:border-surface-subtle-dark flex items-center justify-between">
+        <div className="p-6 pb-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-sky-500 flex items-center justify-center text-white shadow-md">
               <Cloud className="w-6 h-6" />
@@ -174,8 +174,10 @@ export const SyncModal: React.FC<SyncModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition"
+            aria-label="Close sync"
+            className="grid h-11 w-11 min-h-[44px] min-w-[44px] place-items-center rounded-full text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition"
           >
             <X className="w-5 h-5" />
           </button>

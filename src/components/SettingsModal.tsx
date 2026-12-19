@@ -46,14 +46,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200 select-none"
+      className="lg-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 select-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-3xl bg-surface-light dark:bg-surface-dark border border-surface-subtle-light dark:border-surface-subtle-dark shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="lg-modal-card w-full max-w-lg rounded-[28px] overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-5 border-b border-surface-subtle-light dark:border-surface-subtle-dark flex items-center justify-between">
+        <div className="p-5 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-sky-500 flex items-center justify-center text-white shadow-md">
               <SettingsIcon className="w-5 h-5" />
@@ -66,9 +66,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-2 rounded-xl text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition"
+            className="grid h-11 w-11 min-h-[44px] min-w-[44px] place-items-center rounded-full text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -86,12 +87,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Light for daylight, dark for late-night writing
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-surface-light dark:bg-surface-dark">
+              <div className="flex items-center gap-1 p-1 rounded-full bg-black/5 dark:bg-white/10">
                 <button
+                  type="button"
+                  aria-pressed={settings.theme === 'light'}
                   onClick={() => onUpdateSettings({ theme: 'light' })}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  className={`flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-full text-xs font-medium transition ${
                     settings.theme === 'light'
-                      ? 'bg-surface-subtle-light dark:bg-surface-subtle-dark text-amber-600 shadow-sm'
+                      ? 'bg-white text-amber-600 shadow-sm ring-1 ring-black/10'
                       : 'text-ink-muted-light dark:text-ink-muted-dark'
                   }`}
                 >
@@ -99,10 +102,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Light
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={settings.theme === 'dark'}
                   onClick={() => onUpdateSettings({ theme: 'dark' })}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  className={`flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-full text-xs font-medium transition ${
                     settings.theme === 'dark'
-                      ? 'bg-surface-subtle-light dark:bg-surface-subtle-dark text-violet-400 shadow-sm'
+                      ? 'bg-white/15 text-violet-300 shadow-sm ring-1 ring-white/20'
                       : 'text-ink-muted-light dark:text-ink-muted-dark'
                   }`}
                 >

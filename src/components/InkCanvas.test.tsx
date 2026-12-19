@@ -59,7 +59,7 @@ it('stores a complete favorite and restores it with the same tablet layout after
     click('button[aria-label="Ink color"]');
     click('[aria-label="Save favorite 1"]');
     mount('second');
-    expect(readTabletTools()).toMatchObject({ edge: 'bottom', glass: true });
+    expect(readTabletTools()).toMatchObject({ edge: 'bottom', glass: false });
     expect(readTabletTools().favorites[0]).toEqual({ tool: 'highlighter', color: '#2563eb', width: 5 });
     click('.favorite-inks button');
     expect(container.querySelector('[aria-label="Highlighter"]')?.getAttribute('aria-pressed')).toBe('true');

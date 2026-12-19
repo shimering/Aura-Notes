@@ -3549,7 +3549,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
         {/* Bottom Center: page zoom. Pinch and trackpad pinch do the same. */}
         <div
-          className={`pointer-events-auto absolute bottom-4 left-1/2 z-10 ${isPhone ? 'hidden' : 'flex'} -translate-x-1/2 items-center gap-0.5 rounded-2xl border border-surface-subtle-light bg-surface-light/90 px-1 py-1 shadow-floating backdrop-blur-md dark:border-surface-subtle-dark dark:bg-surface-dark/90`}
+          className={`lg-capsule pointer-events-auto absolute bottom-4 left-1/2 z-10 ${isPhone ? 'hidden' : 'flex'} -translate-x-1/2 items-center gap-0.5 rounded-full px-1.5 py-1`}
           data-ink-ui="zoom-controls"
         >
           <button
@@ -3557,7 +3557,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             onClick={() => zoomBy(1 / (1 + PAGE_ZOOM_STEP))}
             title="Zoom out"
             aria-label="Zoom out"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-light transition hover:bg-surface-subtle-light active:scale-95 dark:text-ink-dark dark:hover:bg-surface-subtle-dark"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-ink-light transition hover:bg-black/5 active:scale-95 dark:text-ink-dark dark:hover:bg-white/10"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
@@ -3565,7 +3565,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             type="button"
             onClick={resetZoom}
             title="Actual size (100%)"
-            className="min-w-[3.25rem] rounded-lg px-1.5 py-1 text-[11px] font-semibold tabular-nums text-ink-muted-light transition hover:bg-surface-subtle-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:bg-surface-subtle-dark dark:hover:text-ink-dark"
+            className="min-w-[3.25rem] rounded-full px-2 py-1 text-[11px] font-semibold tabular-nums text-ink-muted-light transition hover:bg-black/5 hover:text-ink-light dark:text-ink-muted-dark dark:hover:bg-white/10 dark:hover:text-ink-dark"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -3574,17 +3574,17 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
             onClick={() => zoomBy(1 + PAGE_ZOOM_STEP)}
             title="Zoom in"
             aria-label="Zoom in"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-light transition hover:bg-surface-subtle-light active:scale-95 dark:text-ink-dark dark:hover:bg-surface-subtle-dark"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-ink-light transition hover:bg-black/5 active:scale-95 dark:text-ink-dark dark:hover:bg-white/10"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
-          <span className="mx-0.5 h-5 w-px bg-surface-subtle-light dark:bg-surface-subtle-dark" aria-hidden="true" />
+          <span className="mx-0.5 h-5 w-px bg-black/10 dark:bg-white/15" aria-hidden="true" />
           <button
             type="button"
             onClick={fitPageWidth}
             title={isCanvas ? 'Fit canvas content' : 'Fit page width'}
             aria-label={isCanvas ? 'Fit canvas content' : 'Fit page width'}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-light transition hover:bg-surface-subtle-light active:scale-95 dark:text-ink-dark dark:hover:bg-surface-subtle-dark"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-ink-light transition hover:bg-black/5 active:scale-95 dark:text-ink-dark dark:hover:bg-white/10"
           >
             <Maximize2 className="w-4 h-4" />
           </button>
@@ -3598,8 +3598,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
               setQuickMenuPos(null);
               setIsQuickMenuOpen(true);
             }}
+            aria-label="S Pen quick menu"
             title="S Pen Quick Menu (palette & styles)"
-            className="p-2.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white shadow-floating hover:scale-105 active:scale-95 transition"
+            className="grid h-11 w-11 place-items-center rounded-full bg-gradient-to-tr from-violet-600/95 via-indigo-600/95 to-fuchsia-500/95 text-white shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45),0_10px_28px_rgba(91,33,182,0.34)] ring-1 ring-white/25 hover:scale-105 active:scale-95 transition"
           >
             <Sparkles className="w-4 h-4" />
           </button>

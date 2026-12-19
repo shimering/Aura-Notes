@@ -147,13 +147,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isOpen && isDrawer && (
         <button type="button" aria-label="Close notes list" tabIndex={-1}
           onClick={onToggleOpen}
-          className="fixed inset-0 bg-black/25 backdrop-blur-sm z-30"
+          className="fixed inset-0 bg-black/20 backdrop-blur-[4px] z-30"
         />
       )}
 
       <aside
         id="notes-sidebar"
         aria-label="Notes list"
+        data-drawer={isDrawer || undefined}
         inert={!isOpen}
         hidden={isPhone && !isOpen}
         onKeyDown={(event) => {
@@ -161,8 +162,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }}
         className={`${isDrawer ? 'fixed top-[var(--app-safe-top)]' : 'fixed lg:relative top-[var(--app-safe-top)] lg:top-auto'} bottom-0 left-0 z-40 flex-shrink-0 flex flex-col bg-surface-light dark:bg-surface-dark border-surface-subtle-light dark:border-surface-subtle-dark transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none overflow-hidden ${isPhone ? 'phone-notes' : 'workspace-notes'} ${
           isOpen 
-            ? 'w-80 border-r translate-x-0 opacity-100' 
-            : `${isDrawer ? 'w-80' : 'w-0'} border-r-0 -translate-x-full opacity-0 pointer-events-none`
+            ? isDrawer
+              ? 'w-80 translate-x-0 opacity-100'
+              : 'w-80 border-r translate-x-0 opacity-100'
+            : isDrawer
+              ? 'w-80 -translate-x-[calc(100%+24px)] opacity-0 pointer-events-none'
+              : 'w-0 border-r-0 -translate-x-full opacity-0 pointer-events-none'
         }`}
       >
         <div className="w-80 h-full min-h-0 flex flex-col flex-shrink-0 notes-list-frame">
@@ -297,7 +302,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               placeholder="Search notes or scribbles…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-surface-subtle-light dark:bg-surface-subtle-dark border-none outline-none focus:ring-2 focus:ring-violet-500 text-ink-light dark:text-ink-dark placeholder-ink-muted-light dark:placeholder-ink-muted-dark transition"
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-full bg-surface-subtle-light dark:bg-surface-subtle-dark border-none outline-none focus:ring-2 focus:ring-violet-500 text-ink-light dark:text-ink-dark placeholder-ink-muted-light dark:placeholder-ink-muted-dark transition"
             />
           </div>
 
@@ -308,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 aria-pressed={selectedTag === null}
                 onClick={() => setSelectedTag(null)}
-                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-lg font-medium transition whitespace-nowrap ${
+                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap ${
                   selectedTag === null
                     ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
                     : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
@@ -322,7 +327,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   aria-pressed={selectedTag === tag}
                   onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-lg font-medium transition whitespace-nowrap gap-1 ${
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-1 rounded-full font-medium transition whitespace-nowrap gap-1 ${
                     selectedTag === tag
                       ? 'bg-violet-100 text-violet-700 ring-1 ring-violet-500/60 dark:bg-violet-900/40 dark:text-violet-300 dark:ring-violet-400/60'
                       : 'text-ink-muted-light dark:text-ink-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark'
@@ -381,10 +386,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 ) : (
                 <div
-                  className={`group relative p-3 rounded-xl cursor-pointer transition-all ${
+                  className={`group relative p-3 rounded-2xl cursor-pointer transition-all ${
                     isActive
-                      ? 'bg-surface-subtle-light dark:bg-surface-subtle-dark shadow-sm border-l-4 border-violet-500'
-                      : 'hover:bg-surface-subtle-light/60 dark:hover:bg-surface-subtle-dark/60'
+                      ? 'note-row-active shadow-sm ring-1 ring-violet-500/35 dark:ring-violet-400/40'
+                      : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">

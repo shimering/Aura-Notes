@@ -7,7 +7,7 @@ type Edge = typeof edges[number];
 type Favorite = { color: string; tool?: 'fountain' | 'pen' | 'highlighter'; width?: number };
 type Preferences = { edge: Edge; glass: boolean; favorites: Favorite[] };
 const key = 'aura.tablet.tools.v1';
-const defaults: Preferences = { edge: 'top', glass: false,
+const defaults: Preferences = { edge: 'top', glass: true,
   favorites: ['#1e293b', '#2563eb', '#dc2626', '#059669'].map(color => ({ color })) };
 
 export function readTabletTools(): Preferences {
@@ -127,7 +127,7 @@ export function DockSettings({ tools }: { tools: TabletTools }) {
     <div>{edges.map(edge => <button type="button" key={edge} aria-pressed={tools.edge === edge}
       onClick={() => tools.update({ edge })}>{edge}</button>)}</div>
     <button type="button" aria-pressed={tools.glass} onClick={() => tools.update({ glass: !tools.glass })}>
-      Frosted glass {tools.glass && <Check size={16} />}</button>
+      Liquid glass {tools.glass && <Check size={16} />}</button>
     <p>Drag the grip to an edge. Double-tap it to switch to the previous tool.</p>
     {tools.temporary && <small>Available for this session only</small>}
   </div>;

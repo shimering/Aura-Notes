@@ -92,6 +92,16 @@ export function NoteRibbon({
   const showPanel = !isPhone || quickFormat ||
     ((phoneToolsOpen || typingOnPhone) && (!!phonePanel || tab === selection?.tab));
   const activeTab = useRef<HTMLButtonElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const [lensRect, setLensRect] = useState<{ left: number; width: number }>({ left: 0, width: 0 });
+  const updateLens = useCallback(() => {
+    const button = activeTab.current;
+    if (!isTablet || !button) {
+      setLensRect({ left: 0, width: 0 });
+      return;
+    }
+    setLensRect({ left: button.offsetLeft, width: button.offsetWidth });
+  }, [isTablet]);
   useLayoutEffect(() => {
     if (activeTab.current) {
       const button = activeTab.current;
@@ -101,7 +111,14 @@ export function NoteRibbon({
         list.scrollLeft = button.offsetLeft + button.offsetWidth - list.clientWidth;
       }
     }
-  }, [tab, showHeader, tabletTabs]);
+    updateLens();
+  }, [tab, showHeader, tabletTabs, selection?.tab, updateLens]);
+  useLayoutEffect(() => {
+    if (!isTablet || !tabListRef.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => updateLens());
+    observer.observe(tabListRef.current);
+    return () => observer.disconnect();
+  }, [isTablet, tabletTabs, updateLens]);
   const [preferCompact, setPreferCompact] = useState(true);
   const compact = isPhone || keyboardOpen || preferCompact;
   const [moreFormat, setMoreFormat] = useState(false);
@@ -213,7 +230,14 @@ export function NoteRibbon({
     return name.replace(' Tools', '');
   };
   const modeTabs = (
-        <div className="ribbon-tabs" role="tablist" aria-label="Ribbon tabs">
+        <div ref={tabListRef} className="ribbon-tabs" role="tablist" aria-label="Ribbon tabs">
+          {isTablet && lensRect.width > 0 && (
+            <span
+              className="ribbon-tab-lens"
+              aria-hidden="true"
+              style={{ width: `${lensRect.width}px`, transform: `translateX(${lensRect.left}px)` }}
+            />
+          )}
           {tabs.map((name, index) => (
             <button key={name} type="button" role="tab" id={`${id}-tab-${index}`}
               ref={name === tab ? activeTab : undefined}

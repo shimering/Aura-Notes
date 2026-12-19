@@ -112,10 +112,10 @@ export const SPenQuickMenu: React.FC<SPenQuickMenuProps> = ({
         role="dialog"
         aria-label="S Pen Quick Palette"
         style={getMenuStyle()}
-        className="fixed max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-3xl bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-2xl border border-surface-subtle-light/80 dark:border-surface-subtle-dark/80 shadow-2xl p-4 animate-in fade-in zoom-in-95 duration-150 select-none"
+        className="lg-sheet fixed max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-[28px] p-4 animate-in fade-in zoom-in-95 duration-150 select-none"
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-surface-subtle-light dark:border-surface-subtle-dark">
+        <div className="flex items-center justify-between pb-3 border-b border-black/10 dark:border-white/10">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-600 flex items-center justify-center text-white shadow-sm">
               <Sparkles className="w-3.5 h-3.5" />
@@ -133,7 +133,7 @@ export const SPenQuickMenu: React.FC<SPenQuickMenuProps> = ({
             type="button"
             aria-label="Close quick palette"
             onClick={onClose}
-            className="p-1 rounded-lg text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark transition"
+            className="grid h-11 w-11 min-h-[44px] min-w-[44px] place-items-center rounded-full text-ink-muted-light hover:text-ink-light dark:text-ink-muted-dark dark:hover:text-ink-dark hover:bg-black/5 dark:hover:bg-white/10 transition"
           >
             <X className="w-4 h-4" />
           </button>

@@ -968,29 +968,49 @@ export default function App() {
         {activeNote && activePage ? (
           <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden relative transition-all duration-300">
               <header className={isPhone ? 'phone-editor-header' : 'workspace-editor-header'} data-tablet={isTablet || undefined}>
-                {isPhone ? <button type="button" className="phone-editor-action" aria-controls="notes-sidebar" onClick={() => {
-                  textEditorRef.current?.finishEditing();
-                  setPhoneNotesOpen(true);
-                }}><ChevronLeft size={19} /> Notes</button> : notesMenuButton}
-                <input ref={noteTitleRef} type="text" aria-label="Note title" value={activeNote.title}
-                  placeholder="Untitled Note" enterKeyHint="done" onChange={(event) => handleUpdateTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
-                  }} />
-                {isTablet && <button type="button" className="tablet-save" aria-label={saveLabel}
-                  title={saveLabel} data-warning={!!(saveError || syncError) || undefined}
-                  onClick={() => setIsSyncModalOpen(true)}>
-                  <SaveIcon size={16} /><span>{saveLabel}</span>
-                </button>}
-                {isTablet && <div className="tablet-modes" ref={setTabletTabs} />}
-                {isPhone || isTablet ? <PhonePagePicker key={activeNote.id} {...pageControls} /> : <NotePageBar {...pageControls} />}
-                {isTablet && <button type="button" className="tablet-focus-button"
-                  title={focused ? 'Exit focus mode' : 'Focus mode'}
-                  aria-label={focused ? 'Exit focus mode' : 'Focus mode'}
-                  onClick={() => {
-                    textEditorRef.current?.finishEditing();
-                    setFocused(!focused);
-                  }}>{focused ? <Minimize size={19} /> : <Maximize size={19} />}</button>}
+                {isTablet ? (
+                  <>
+                    <div className="lg-header-island lg-header-leading">
+                      {notesMenuButton}
+                      <input ref={noteTitleRef} type="text" aria-label="Note title" value={activeNote.title}
+                        placeholder="Untitled Note" enterKeyHint="done" onChange={(event) => handleUpdateTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                        }} />
+                    </div>
+                    <div className="lg-header-island lg-header-center">
+                      <div className="tablet-modes" ref={setTabletTabs} />
+                    </div>
+                    <div className="lg-header-island lg-header-trailing">
+                      <button type="button" className="tablet-save" aria-label={saveLabel}
+                        title={saveLabel} data-warning={!!(saveError || syncError) || undefined}
+                        onClick={() => setIsSyncModalOpen(true)}>
+                        <SaveIcon size={16} /><span>{saveLabel}</span>
+                      </button>
+                      <PhonePagePicker key={activeNote.id} {...pageControls} />
+                      <button type="button" className="tablet-focus-button"
+                        title={focused ? 'Exit focus mode' : 'Focus mode'}
+                        aria-label={focused ? 'Exit focus mode' : 'Focus mode'}
+                        onClick={() => {
+                          textEditorRef.current?.finishEditing();
+                          setFocused(!focused);
+                        }}>{focused ? <Minimize size={19} /> : <Maximize size={19} />}</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {isPhone ? <button type="button" className="phone-editor-action" aria-controls="notes-sidebar" onClick={() => {
+                      textEditorRef.current?.finishEditing();
+                      setPhoneNotesOpen(true);
+                    }}><ChevronLeft size={19} /> Notes</button> : notesMenuButton}
+                    <input ref={noteTitleRef} type="text" aria-label="Note title" value={activeNote.title}
+                      placeholder="Untitled Note" enterKeyHint="done" onChange={(event) => handleUpdateTitle(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                      }} />
+                    {isPhone ? <PhonePagePicker key={activeNote.id} {...pageControls} /> : <NotePageBar {...pageControls} />}
+                  </>
+                )}
               </header>
             {/* One page: typed text with ink above and behind it. */}
             <InkCanvas
