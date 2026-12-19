@@ -929,3 +929,66 @@ it('leaves a plain mouse wheel to scroll A4 pages', () => {
   expect(wheel.defaultPrevented).toBe(false);
   expect(container.querySelector<HTMLElement>('.note-paper-scale')!.style.transform).toBe(scale);
 });
+
+it('defaults stylus-only on (single finger pans, no ink) and draws with 1 finger / pans with 2 fingers when off', () => {
+  const onChangeStylusOnly = vi.fn();
+  act(() => root.render(<InkCanvas key="finger-draw" noteId="finger-draw" isTablet defaultTool="pen" strokes={[]}
+    onChangeStrokes={onChangeStrokes} onScribbleToText={() => {}} onChangeStylusOnly={onChangeStylusOnly} />));
+  const viewport = container.querySelector<HTMLElement>('.note-desk')!;
+  const canvas = container.querySelector<HTMLElement>('.ink-canvas')!;
+  viewport.scrollLeft = 100;
+  viewport.scrollTop = 100;
+
+  // Stylus-only starts ON: single finger pans instead of drawing.
+  const openStylusToggle = () => {
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="More drawing tools"]')!.click());
+    return [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Tools"] button')]
+      .find((el) => el.textContent?.includes('Stylus only'))!;
+  };
+  expect(openStylusToggle().getAttribute('aria-pressed')).toBe('true');
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="More drawing tools"]')!.click());
+
+  pointer(canvas, 'pointerdown', 120, 120, 'touch', 1);
+  touch(canvas, 'touchstart', 120, 120);
+  touch(canvas, 'touchmove', 90, 80);
+  pointer(canvas, 'pointermove', 90, 80, 'touch', 1);
+  pointer(canvas, 'pointerup', 90, 80, 'touch', 0);
+  touch(canvas, 'touchend');
+  expect(onChangeStrokes).not.toHaveBeenCalled();
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([130, 140]);
+
+  // Turn stylus-only OFF: single finger now draws and does NOT pan.
+  const toggleBtn = openStylusToggle();
+  act(() => toggleBtn.click());
+  expect(onChangeStylusOnly).toHaveBeenCalledWith(false);
+  viewport.scrollLeft = 100;
+  viewport.scrollTop = 100;
+
+  touch(canvas, 'touchstart', 120, 120);
+  pointer(canvas, 'pointerdown', 120, 120, 'touch', 1);
+  touch(canvas, 'touchmove', 160, 170);
+  pointer(canvas, 'pointermove', 160, 170, 'touch', 1);
+  pointer(canvas, 'pointerup', 160, 170, 'touch', 0);
+  touch(canvas, 'touchend');
+  expect(onChangeStrokes).toHaveBeenCalledTimes(1);
+  expect(onChangeStrokes.mock.lastCall?.[0][0].points.length).toBeGreaterThanOrEqual(2);
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([100, 100]);
+
+  // Two fingers pan smoothly and abort any accidental single-finger stroke.
+  onChangeStrokes.mockClear();
+  const fireTwo = (type: string, points: number[][]) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'touches', {
+      value: points.map(([clientX, clientY], identifier) => ({ clientX, clientY, identifier, target: canvas }))
+    });
+    act(() => canvas.dispatchEvent(event));
+  };
+  touch(canvas, 'touchstart', 100, 100);
+  pointer(canvas, 'pointerdown', 100, 100, 'touch', 1);
+  fireTwo('touchstart', [[100, 100], [200, 100]]);
+  fireTwo('touchmove', [[70, 60], [170, 60]]);
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([130, 140]);
+  pointer(canvas, 'pointerup', 70, 60, 'touch', 0);
+  fireTwo('touchend', []);
+  expect(onChangeStrokes).not.toHaveBeenCalled();
+});

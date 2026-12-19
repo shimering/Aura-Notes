@@ -13,13 +13,26 @@ import {
   Download,
   Cloud,
   ChevronDown,
+  ChevronRight,
+  CornerDownRight,
   Ellipsis,
   Sparkles
 } from 'lucide-react';
 import { NOTE_TEMPLATES } from '../utils/templates';
 import { sanitizeNoteHtml } from '../utils/noteHtml';
 import { notePages } from '../utils/notePages';
+import { buildNoteTree, canMoveNoteUnder, getAncestorIds } from '../utils/noteHierarchy';
 import { TagEditor } from './TagEditor';
+
+const COLLAPSED_STORAGE_KEY = 'aura.sidebar.collapsed.v1';
+
+function readCollapsedIds(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]');
+    if (Array.isArray(raw)) return new Set(raw.filter((id): id is string => typeof id === 'string'));
+  } catch { /* Private browsing may block localStorage. */ }
+  return new Set();
+}
 
 interface SidebarProps {
   notes: Note[];
@@ -28,6 +41,7 @@ interface SidebarProps {
   onCreateNote: (templateId?: string) => void;
   onDeleteNote: (id: string) => void;
   onTogglePin: (id: string) => void;
+  onMoveNote?: (noteId: string, parentId?: string) => void;
   onUpdateTags: (tags: string[], noteId?: string) => void;
   onExport: (noteId?: string) => void;
   onOpenSettings: () => void;
@@ -51,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCreateNote,
   onDeleteNote,
   onTogglePin,
+  onMoveNote,
   onUpdateTags,
   onExport,
   onOpenSettings,
@@ -70,6 +85,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [isTemplateMenuOpen, setIsTemplateMenuOpen] = useState(false);
   const [tagEditorNoteId, setTagEditorNoteId] = useState<string>();
+  const [phoneMoveOpen, setPhoneMoveOpen] = useState(false);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(readCollapsedIds);
+  const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | 'root' | null>(null);
+  const [touchGhost, setTouchGhost] = useState<{ title: string; x: number; y: number } | null>(null);
   const templateMenuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listPosition = useRef(0);
@@ -80,6 +100,92 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [actionsNoteId, setActionsNoteId] = useState<string>();
   const actionsNote = notes.find(({ id }) => id === actionsNoteId);
   const activeNote = notes.find(({ id }) => id === activeNoteId);
+  const draggingNote = draggingNoteId ? notes.find(({ id }) => id === draggingNoteId) : undefined;
+  const hoverExpandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverExpandId = useRef<string | null>(null);
+  const dragIdRef = useRef<string | null>(null);
+  const dropTargetRef = useRef<string | 'root' | null>(null);
+  const touchHoldRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    noteId: string;
+    title: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+    pointerId: number;
+  } | null>(null);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const onMoveNoteRef = useRef(onMoveNote);
+  onMoveNoteRef.current = onMoveNote;
+
+  const persistCollapsed = (next: Set<string>) => {
+    setCollapsedIds(next);
+    try {
+      localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
+    } catch { /* Private browsing may block localStorage. */ }
+  };
+
+  const toggleCollapse = (noteId: string) => {
+    const next = new Set(collapsedIds);
+    if (next.has(noteId)) next.delete(noteId);
+    else next.add(noteId);
+    persistCollapsed(next);
+  };
+
+  const expandIds = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setCollapsedIds((prev) => {
+      if (ids.every((id) => !prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      try {
+        localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
+      } catch { /* Ignore storage errors. */ }
+      return next;
+    });
+  };
+
+  const clearHoverExpand = () => {
+    if (hoverExpandTimer.current) clearTimeout(hoverExpandTimer.current);
+    hoverExpandTimer.current = null;
+    hoverExpandId.current = null;
+  };
+
+  const scheduleHoverExpand = (targetId: string) => {
+    if (hoverExpandId.current === targetId) return;
+    clearHoverExpand();
+    if (!collapsedIds.has(targetId)) return;
+    hoverExpandId.current = targetId;
+    hoverExpandTimer.current = setTimeout(() => {
+      expandIds([targetId]);
+      clearHoverExpand();
+    }, 500);
+  };
+
+  const clearDragState = () => {
+    clearHoverExpand();
+    dragIdRef.current = null;
+    dropTargetRef.current = null;
+    setDraggingNoteId(null);
+    setDropTargetId(null);
+    setTouchGhost(null);
+  };
+
+  useEffect(() => {
+    if (!activeNoteId) return;
+    const ancestors = getAncestorIds(notesRef.current, activeNoteId);
+    if (ancestors.length > 0) expandIds(ancestors);
+  }, [activeNoteId]);
+
+  useEffect(() => {
+    const cleanup = () => {
+      if (touchHoldRef.current?.timer) clearTimeout(touchHoldRef.current.timer);
+      touchHoldRef.current = null;
+      clearHoverExpand();
+    };
+    return cleanup;
+  }, []);
 
   useLayoutEffect(() => {
     if (isPhone && isOpen && listRef.current) {
@@ -113,6 +219,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const query = searchQuery.trim().toLowerCase();
+  const isFiltering = Boolean(query || selectedTag);
   const filteredNotes = notes.filter((note) => {
     const matchesSearch =
       !query ||
@@ -122,9 +229,115 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const matchesTag = selectedTag ? note.tags?.includes(selectedTag) : true;
     return matchesSearch && matchesTag;
   });
-  if (isPhone) {
-    filteredNotes.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt);
-  }
+  const treeItems = buildNoteTree(filteredNotes, collapsedIds, {
+    flat: isFiltering,
+    allNotes: notes,
+  });
+
+  const canDragNotes = Boolean(onMoveNote && !isFiltering);
+
+  const validParentsFor = (noteId: string, currentParentId?: string) =>
+    notes
+      .filter((candidate) => candidate.id === currentParentId || canMoveNoteUnder(notes, noteId, candidate.id))
+      .sort((a, b) => (a.title || 'Untitled Note').localeCompare(b.title || 'Untitled Note'));
+
+  const handleRowPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+    noteId: string,
+    title: string
+  ) => {
+    if (!canDragNotes || !event.isPrimary) return;
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    if ((event.target as Element).closest('.note-tree-toggle, .notes-row-actions, .phone-note-meta')) return;
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const pointerId = event.pointerId;
+
+    const cancelHold = () => {
+      const hold = touchHoldRef.current;
+      if (hold?.timer) clearTimeout(hold.timer);
+      touchHoldRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+
+    const resolveDropTarget = (x: number, y: number): string | 'root' | null => {
+      const stack = typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(x, y)
+        : [];
+      for (const el of stack) {
+        if (el.closest?.('[data-root-drop-zone]')) {
+          return canMoveNoteUnder(notesRef.current, noteId, undefined) ? 'root' : null;
+        }
+        const row = el.closest?.('[data-note-drop-id]') as HTMLElement | null;
+        const targetId = row?.dataset.noteDropId;
+        if (targetId && targetId !== noteId) {
+          return canMoveNoteUnder(notesRef.current, noteId, targetId) ? targetId : null;
+        }
+      }
+      return null;
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const hold = touchHoldRef.current;
+      if (!hold || moveEvent.pointerId !== hold.pointerId) return;
+      if (!hold.active) {
+        if (Math.hypot(moveEvent.clientX - hold.startX, moveEvent.clientY - hold.startY) >= 10) {
+          cancelHold();
+        }
+        return;
+      }
+      if (moveEvent.cancelable) moveEvent.preventDefault();
+      setTouchGhost({ title: hold.title, x: moveEvent.clientX, y: moveEvent.clientY });
+      const target = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
+      dropTargetRef.current = target;
+      setDropTargetId(target);
+      if (target && target !== 'root') scheduleHoverExpand(target);
+      else clearHoverExpand();
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      const hold = touchHoldRef.current;
+      if (!hold || upEvent.pointerId !== hold.pointerId) return;
+      const wasActive = hold.active;
+      const target = dropTargetRef.current;
+      cancelHold();
+      if (!wasActive) return;
+      clearDragState();
+      if (target === 'root') {
+        onMoveNoteRef.current?.(noteId, undefined);
+      } else if (target) {
+        onMoveNoteRef.current?.(noteId, target);
+        expandIds([target]);
+      }
+    };
+
+    const onCancel = (cancelEvent: PointerEvent) => {
+      const hold = touchHoldRef.current;
+      if (!hold || cancelEvent.pointerId !== hold.pointerId) return;
+      const wasActive = hold.active;
+      cancelHold();
+      if (wasActive) clearDragState();
+    };
+
+    cancelHold();
+    const timer = setTimeout(() => {
+      const hold = touchHoldRef.current;
+      if (!hold) return;
+      hold.active = true;
+      hold.timer = null;
+      dragIdRef.current = noteId;
+      setDraggingNoteId(noteId);
+      setTouchGhost({ title, x: startX, y: startY });
+    }, 350);
+
+    touchHoldRef.current = { timer, noteId, title, startX, startY, active: false, pointerId };
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  };
 
   const stripHtml = (html: string) => {
     const tmp = document.createElement('div');
@@ -287,6 +500,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <TagEditor tags={activeNote.tags ?? []} allTags={allTags} onChange={onUpdateTags}
                   onClose={() => setTagEditorNoteId(undefined)} />
               )}
+              {onMoveNote && (
+                <label className="block pt-1 text-xs">
+                  <span className="block mb-1 font-medium text-ink-muted-light dark:text-ink-muted-dark">
+                    Parent note
+                  </span>
+                  <select
+                    aria-label="Parent note"
+                    value={activeNote.parentId ?? ''}
+                    onChange={(event) => {
+                      const nextParent = event.target.value || undefined;
+                      onMoveNote(activeNote.id, nextParent);
+                      if (nextParent) expandIds([nextParent]);
+                    }}
+                    className="w-full min-h-[38px] rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/10 px-2.5 text-xs text-ink-light dark:text-ink-dark"
+                  >
+                    <option value="">Top level</option>
+                    {validParentsFor(activeNote.id, activeNote.parentId).map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.title || 'Untitled Note'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
           </details>
         )}
@@ -342,13 +579,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Notes List */}
-        <div ref={listRef} className="notes-list-items min-h-0 flex-1 overflow-y-auto px-2 space-y-1.5 pb-4">
-          {filteredNotes.length === 0 ? (
+        <div
+          ref={listRef}
+          className="notes-list-items min-h-0 flex-1 overflow-y-auto px-2 space-y-1.5 pb-4"
+          onDragOver={(event) => {
+            if (!canDragNotes || !dragIdRef.current) return;
+            if ((event.target as Element).closest('[data-note-drop-id]')) return;
+            if (!canMoveNoteUnder(notes, dragIdRef.current, undefined)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            if (dropTargetRef.current !== 'root') {
+              dropTargetRef.current = 'root';
+              setDropTargetId('root');
+            }
+            clearHoverExpand();
+          }}
+          onDrop={(event) => {
+            if (!canDragNotes) return;
+            if ((event.target as Element).closest('[data-note-drop-id]')) return;
+            const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+            if (!draggedId) return;
+            event.preventDefault();
+            if (canMoveNoteUnder(notes, draggedId, undefined)) onMoveNote?.(draggedId, undefined);
+            clearDragState();
+          }}
+        >
+          {draggingNote?.parentId && canDragNotes && (
+            <div
+              data-root-drop-zone="true"
+              data-drop-target={dropTargetId === 'root' || undefined}
+              className="notes-root-drop-zone"
+              onDragOver={(event) => {
+                const draggedId = dragIdRef.current;
+                if (!draggedId || !canMoveNoteUnder(notes, draggedId, undefined)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = 'move';
+                if (dropTargetRef.current !== 'root') {
+                  dropTargetRef.current = 'root';
+                  setDropTargetId('root');
+                }
+                clearHoverExpand();
+              }}
+              onDrop={(event) => {
+                const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+                if (!draggedId) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (canMoveNoteUnder(notes, draggedId, undefined)) onMoveNote?.(draggedId, undefined);
+                clearDragState();
+              }}
+            >
+              Drop here to move to top level
+            </div>
+          )}
+          {treeItems.length === 0 ? (
             <div className="py-12 text-center text-sm text-ink-muted-light dark:text-ink-muted-dark">
               {notes.length ? 'No notes found' : 'No notes yet'}
             </div>
           ) : (
-            filteredNotes.map((note, index) => {
+            treeItems.map((item, index) => {
+              const { note, depth, hasChildren, childCount, isExpanded, parentTitle } = item;
               const isActive = note.id === activeNoteId;
               const pages = notePages(note);
               const preview = isPhone
@@ -356,29 +647,112 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : stripHtml(note.content).trim();
               const hasInk = pages.some((page) => page.inkStrokes?.length);
               const title = note.title || 'Untitled Note';
+              const indentPx = Math.min(depth, 5) * (isPhone ? 16 : 18);
+              const rowDragProps = canDragNotes
+                ? {
+                    draggable: true,
+                    'data-note-drop-id': note.id,
+                    'data-dragging': draggingNoteId === note.id || undefined,
+                    'data-drop-target': dropTargetId === note.id || undefined,
+                    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) =>
+                      handleRowPointerDown(event, note.id, title),
+                    onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
+                      dragIdRef.current = note.id;
+                      setDraggingNoteId(note.id);
+                      event.dataTransfer.setData('application/x-aura-note-id', note.id);
+                      event.dataTransfer.setData('text/plain', note.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                    },
+                    onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+                      const draggedId = dragIdRef.current;
+                      if (!draggedId || !canMoveNoteUnder(notes, draggedId, note.id)) {
+                        event.dataTransfer.dropEffect = 'none';
+                        return;
+                      }
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.dataTransfer.dropEffect = 'move';
+                      if (dropTargetRef.current !== note.id) {
+                        dropTargetRef.current = note.id;
+                        setDropTargetId(note.id);
+                      }
+                      if (hasChildren && !isExpanded) scheduleHoverExpand(note.id);
+                    },
+                    onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                      if (dropTargetRef.current === note.id) {
+                        dropTargetRef.current = null;
+                        setDropTargetId(null);
+                      }
+                      if (hoverExpandId.current === note.id) clearHoverExpand();
+                    },
+                    onDrop: (event: React.DragEvent<HTMLDivElement>) => {
+                      const draggedId = event.dataTransfer.getData('application/x-aura-note-id') || dragIdRef.current;
+                      if (!draggedId) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (canMoveNoteUnder(notes, draggedId, note.id)) {
+                        onMoveNote?.(draggedId, note.id);
+                        expandIds([note.id]);
+                      }
+                      clearDragState();
+                    },
+                    onDragEnd: clearDragState,
+                  }
+                : { 'data-note-drop-id': note.id };
 
               return (
                 <React.Fragment key={note.id}>
-                {isPhone && !query && (index === 0 || (filteredNotes[index - 1].pinned && !note.pinned)) && (
+                {isPhone && !query && depth === 0 && (index === 0 || (treeItems[index - 1].note.pinned && !note.pinned)) && (
                   <p className="px-3 pt-3 pb-1 text-xs font-semibold text-ink-muted-light dark:text-ink-muted-dark">
                     {note.pinned ? 'Pinned' : 'Recent'}
                   </p>
                 )}
                 {isPhone ? (
-                  <div className="phone-note-row" data-current={isActive}>
+                  <div
+                    className={`phone-note-row relative${depth > 0 ? ' note-tree-branch' : ''}`}
+                    style={depth > 0 ? { marginInlineStart: `${indentPx}px` } : undefined}
+                    data-current={isActive}
+                    {...rowDragProps}
+                  >
+                    {hasChildren && (
+                      <button
+                        type="button"
+                        className="note-tree-toggle relative z-10 flex-shrink-0"
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} sub-notes of ${title}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleCollapse(note.id);
+                        }}
+                      >
+                        {isExpanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                      </button>
+                    )}
                     <button type="button" className="phone-note-open" aria-current={isActive ? 'true' : undefined}
                       aria-label={title} onClick={(event) => {
                         listPosition.current = listRef.current?.scrollTop ?? 0;
                         returnToNote.current = event.currentTarget;
                         onSelectNote(note.id);
                       }}>
-                      <span className="phone-note-title">{title}</span>
+                      <span className="phone-note-title flex items-center gap-1.5">
+                        <span className="truncate">{title}</span>
+                        {!isExpanded && childCount > 0 && (
+                          <span className="note-child-count" aria-label={`${childCount} sub-notes`}>{childCount}</span>
+                        )}
+                      </span>
                       <span className="phone-note-preview">{preview || (hasInk ? 'Handwritten note' : 'Empty note')}</span>
+                      {isFiltering && parentTitle && (
+                        <span className="note-parent-crumb">
+                          <CornerDownRight size={11} aria-hidden="true" /> in {parentTitle}
+                        </span>
+                      )}
                     </button>
                     <div className="phone-note-meta">
                       <button type="button" className="phone-editor-action" aria-label={`Actions for ${title}`}
                         aria-haspopup="dialog" onClick={() => {
                           setActionsNoteId(note.id);
+                          setPhoneMoveOpen(false);
                           actionsDialog.current?.showModal();
                         }}><Ellipsis size={20} aria-hidden="true" /></button>
                       <time dateTime={new Date(note.updatedAt).toISOString()}>{formatDate(note.updatedAt)}</time>
@@ -386,19 +760,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 ) : (
                 <div
-                  className={`group relative p-3 rounded-2xl cursor-pointer transition-all ${
+                  style={depth > 0 ? { marginInlineStart: `${indentPx}px` } : undefined}
+                  className={`group relative p-3 rounded-2xl cursor-pointer transition-all${depth > 0 ? ' note-tree-branch' : ''} ${
                     isActive
                       ? 'note-row-active shadow-sm ring-1 ring-violet-500/35 dark:ring-violet-400/40'
                       : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                   }`}
+                  {...rowDragProps}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between gap-1.5">
+                    {hasChildren && (
+                      <button
+                        type="button"
+                        className="note-tree-toggle relative z-10 flex-shrink-0"
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} sub-notes of ${title}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleCollapse(note.id);
+                        }}
+                      >
+                        {isExpanded ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+                      </button>
+                    )}
                     <h3 className="font-medium text-sm text-ink-light dark:text-ink-dark truncate flex-1">
                       <button type="button" aria-current={isActive ? 'true' : undefined}
-                        className="min-h-[44px] inline-flex items-center truncate max-w-full text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
+                        className="min-h-[44px] inline-flex items-center truncate max-w-full text-left after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet-500"
                         onClick={() => onSelectNote(note.id)}>{note.title || 'Untitled Note'}</button>
                     </h3>
-                    <div className="notes-row-actions relative flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                    <div className="notes-row-actions relative z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -434,9 +824,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {preview || (hasInk ? 'Handwritten note...' : 'Empty note')}
                   </p>
 
+                  {isFiltering && parentTitle && (
+                    <p className="note-parent-crumb mt-1">
+                      <CornerDownRight size={11} aria-hidden="true" /> in {parentTitle}
+                    </p>
+                  )}
+
                   <div className="flex items-center justify-between mt-2 pt-1 text-[11px] text-ink-muted-light dark:text-ink-muted-dark">
                     <span>{formatDate(note.updatedAt)}</span>
                     <div className="flex items-center gap-1.5">
+                      {!isExpanded && childCount > 0 && (
+                        <span className="note-child-count" aria-label={`${childCount} sub-notes`}>{childCount}</span>
+                      )}
                       {hasInk && (
                         <span 
                           title="Contains Apple Pencil / S Pen handwriting" 
@@ -459,9 +858,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
+        {touchGhost && (
+          <div
+            className="note-drag-ghost"
+            aria-hidden="true"
+            style={{ left: `${touchGhost.x + 12}px`, top: `${touchGhost.y - 20}px` }}
+          >
+            {touchGhost.title}
+          </div>
+        )}
+
         {isPhone && <dialog ref={actionsDialog} className="phone-pages phone-note-actions" aria-labelledby={actionsTitle}
           onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
-          onClose={() => { setActionsNoteId(undefined); setTagEditorNoteId(undefined); }}>
+          onClose={() => { setActionsNoteId(undefined); setTagEditorNoteId(undefined); setPhoneMoveOpen(false); }}>
           <div className="phone-pages-content">
             <header>
               <h2 id={actionsTitle}>{actionsNote?.title || 'Note actions'}</h2>
@@ -473,6 +882,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 actionsDialog.current?.close();
                 onTogglePin(actionsNote.id);
               }}><Pin size={17} aria-hidden="true" /> {actionsNote.pinned ? 'Unpin note' : 'Pin note'}</button>
+              {onMoveNote && (
+                <>
+                  <button
+                    type="button"
+                    aria-expanded={phoneMoveOpen}
+                    onClick={() => setPhoneMoveOpen((open) => !open)}
+                  >
+                    <CornerDownRight size={17} aria-hidden="true" /> Move inside…
+                  </button>
+                  {phoneMoveOpen && (
+                    <div className="pl-4 space-y-1 pb-1">
+                      {actionsNote.parentId && (
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                          onClick={() => {
+                            onMoveNote(actionsNote.id, undefined);
+                            actionsDialog.current?.close();
+                          }}
+                        >
+                          Top level
+                        </button>
+                      )}
+                      {validParentsFor(actionsNote.id, actionsNote.parentId)
+                        .filter((candidate) => candidate.id !== actionsNote.parentId)
+                        .map((candidate) => (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            className="flex w-full items-center gap-2 min-h-[44px] rounded-xl px-3 text-sm text-left truncate hover:bg-black/5 dark:hover:bg-white/10"
+                            onClick={() => {
+                              onMoveNote(actionsNote.id, candidate.id);
+                              expandIds([candidate.id]);
+                              actionsDialog.current?.close();
+                            }}
+                          >
+                            <CornerDownRight size={14} className="flex-shrink-0 opacity-60" aria-hidden="true" />
+                            <span className="truncate">{candidate.title || 'Untitled Note'}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
               <button type="button" aria-expanded={tagEditorNoteId === actionsNote.id}
                 onClick={() => setTagEditorNoteId(tagEditorNoteId === actionsNote.id ? undefined : actionsNote.id)}>
                 <Tag size={17} aria-hidden="true" /> Edit tags

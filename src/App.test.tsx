@@ -219,4 +219,71 @@ describe('note persistence in the workspace', () => {
     expect(container.textContent).toContain('device-notebook');
     expect(readOfflineAccountId()).toBeNull();
   });
+
+  it('nests notes via drag-and-drop, unnests to root, and promotes children when deleting a parent', async () => {
+    await saveNote(note('parent', 'Parent Note'));
+    await saveNote(note('child', 'Child Note'));
+    await mount();
+
+    const makeTransfer = () => {
+      const store = new Map<string, string>();
+      return {
+        effectAllowed: 'move',
+        dropEffect: 'move',
+        setData: (k: string, v: string) => { store.set(k, v); },
+        getData: (k: string) => store.get(k) ?? '',
+      };
+    };
+    const fireDrag = (el: Element, type: string, dataTransfer: ReturnType<typeof makeTransfer>) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      act(() => { el.dispatchEvent(event); });
+    };
+
+    const parentRow = () => container.querySelector<HTMLElement>('[data-note-drop-id="parent"]')!;
+    const childRow = () => container.querySelector<HTMLElement>('[data-note-drop-id="child"]')!;
+
+    const transfer = makeTransfer();
+    fireDrag(childRow(), 'dragstart', transfer);
+    fireDrag(parentRow(), 'dragover', transfer);
+    fireDrag(parentRow(), 'drop', transfer);
+    fireDrag(childRow(), 'dragend', transfer);
+
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect((await getNoteById('child'))?.parentId).toBe('parent');
+    expect(container.querySelector('[aria-label="Collapse sub-notes of Parent Note"]')).toBeTruthy();
+
+    // Unnest via the top-level drop zone.
+    const unnestTransfer = makeTransfer();
+    fireDrag(childRow(), 'dragstart', unnestTransfer);
+    const rootZone = container.querySelector<HTMLElement>('[data-root-drop-zone="true"]')!;
+    expect(rootZone).toBeTruthy();
+    fireDrag(rootZone, 'dragover', unnestTransfer);
+    fireDrag(rootZone, 'drop', unnestTransfer);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect((await getNoteById('child'))?.parentId).toBeUndefined();
+
+    // Re-nest via the accessible Parent note select, then delete parent and confirm child survives at top level.
+    await act(async () => {
+      childRow().querySelector<HTMLButtonElement>('h3 button')!.click();
+    });
+    const details = container.querySelector<HTMLDetailsElement>('.notes-list-actions')!;
+    details.open = true;
+    const select = details.querySelector<HTMLSelectElement>('select[aria-label="Parent note"]')!;
+    await act(async () => {
+      select.value = 'parent';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect((await getNoteById('child'))?.parentId).toBe('parent');
+
+    vi.stubGlobal('confirm', () => true);
+    await act(async () => {
+      parentRow().querySelector<HTMLButtonElement>('[aria-label="Delete note"]')!.click();
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect(await getNoteById('parent')).toBeUndefined();
+    expect(await getNoteById('child')).toBeDefined();
+    expect((await getNoteById('child'))?.parentId).toBeUndefined();
+  });
 });

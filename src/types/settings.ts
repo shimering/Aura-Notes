@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   viewMode: 'ink',
   isSidebarOpen: true,
-  stylusOnly: false,
+  stylusOnly: true,
   defaultPenTool: 'fountain',
   defaultPenColor: '#1e293b',
   defaultPenWidth: 4,

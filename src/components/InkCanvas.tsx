@@ -123,6 +123,7 @@ interface InkCanvasProps {
   defaultEraserWidth?: number;
   defaultEraserMode?: EraserMode;
   defaultStylusOnly?: boolean;
+  onChangeStylusOnly?: (stylusOnly: boolean) => void;
   /** Hold time (Settings) before the S Pen button arms the eraser. */
   spenHoldEraseMs?: number;
   /** Whether a double-press of the S Pen button opens the quick palette (Settings). */
@@ -289,7 +290,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   defaultWidth = 4,
   defaultEraserWidth = 24,
   defaultEraserMode = 'object',
-  defaultStylusOnly = false,
+  defaultStylusOnly = true,
+  onChangeStylusOnly,
   spenHoldEraseMs = SPEN_HOLD_ERASE_MS,
   spenDoublePressOpensMenu = true
 }, ref) => {
@@ -342,6 +344,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const [eraserWidth, setEraserWidth] = useState<number>(defaultEraserWidth);
   const [eraserMode, setEraserMode] = useState<EraserMode>(defaultEraserMode);
   const [isStylusOnly, setIsStylusOnly] = useState<boolean>(defaultStylusOnly);
+  const isStylusOnlyRef = useRef<boolean>(isStylusOnly);
+  isStylusOnlyRef.current = isStylusOnly;
+  const activeTouchDrawPointerRef = useRef<number | null>(null);
 
   // ---- Select tool: marquee, selection frame, live transform ---------------
   const [selectMode, setSelectMode] = useState<SelectMode>('rect');
@@ -995,6 +1000,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
    */
   const abortActiveCanvasDrag = useCallback(() => {
     selectionPointerRef.current = null;
+    activeTouchDrawPointerRef.current = null;
     clearTouchTap();
     currentStrokeRef.current = null;
     isEraserDrawingRef.current = false;
@@ -1387,10 +1393,20 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         !isStylusActiveRef.current && !spenTipDownRef.current &&
         !findInkUiControl(event.target)) {
         const [touch] = touches;
-        const point = { x: touch.clientX, y: touch.clientY };
-        single = { id: touch.identifier, start: point, last: point, scrolling: false,
-          editing: event.target instanceof Element && !!event.target.closest('[contenteditable="true"]'),
-          time: performance.now(), velocity: { x: 0, y: 0 } };
+        const editing = event.target instanceof Element && !!event.target.closest('[contenteditable="true"]');
+        const fingerDrawTool = !isStylusOnlyRef.current &&
+          selectedToolRef.current !== 'text' &&
+          selectedToolRef.current !== 'select' &&
+          !arrowModeRef.current;
+        if (fingerDrawTool && !editing) {
+          single = null;
+          if (event.cancelable) event.preventDefault();
+        } else {
+          const point = { x: touch.clientX, y: touch.clientY };
+          single = { id: touch.identifier, start: point, last: point, scrolling: false,
+            editing,
+            time: performance.now(), velocity: { x: 0, y: 0 } };
+        }
       }
     };
 
@@ -1406,6 +1422,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         if (arrowDragRef.current) {
           single = null;
           event.preventDefault();
+          return;
+        }
+        if (activeTouchDrawPointerRef.current !== null && !single) {
+          if (event.cancelable) event.preventDefault();
           return;
         }
         if (!single || isStylusActiveRef.current || spenTipDownRef.current) return;
@@ -2537,12 +2557,21 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       beginArrowDraft(e, point);
       return;
     }
-    if (e.pointerType === 'touch') {
+    const canFingerDraw = !isStylusOnlyRef.current &&
+      selectedToolRef.current !== 'text' &&
+      selectedToolRef.current !== 'select' &&
+      !arrowModeRef.current;
+    const fingerDraw = e.pointerType === 'touch' && canFingerDraw &&
+      e.isPrimary && touchCountRef.current < 2 && !isPinchingRef.current &&
+      !isStylusActiveRef.current && !spenTipDownRef.current &&
+      !target.closest('[contenteditable="true"]');
+    if (e.pointerType === 'touch' && !fingerDraw) {
       if (e.isPrimary && touchCountRef.current < 2 && !isStylusActiveRef.current && !spenTipDownRef.current) {
         handleTouchDown(e, point, client, target);
       }
       return;
     }
+    if (fingerDraw) activeTouchDrawPointerRef.current = e.pointerId;
     setSelectedTextBox(null);
 
     if (pen && selectedToolRef.current === 'text') {
@@ -2551,7 +2580,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       setSelectedTool(lastWritingToolRef.current);
       setDrawRequest((request) => request + 1);
     }
-    if (!pen && selectedToolRef.current === 'text') {
+    if (!pen && !fingerDraw && selectedToolRef.current === 'text') {
       if (target.closest('[contenteditable="true"]')) return;
       const cell = target.closest<HTMLTableCellElement>('td, th');
       const table = cell?.closest<HTMLElement>(tableBoxSelector);
@@ -2563,13 +2592,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       textEditor?.current?.finishEditing();
     }
 
+    const inkPointer = pen || fingerDraw;
     const selecting = !isSpenEraserArmedRef.current &&
       (selectedToolRef.current === 'select' || selectedToolRef.current === 'text');
-    const hits = selecting || !pen ? pickObjects(point, client, 6 / zoomRef.current) : [];
+    const hits = selecting || !inkPointer ? pickObjects(point, client, 6 / zoomRef.current) : [];
     const hit = hits.find(isSelectedObject) ?? hits[0];
     const withinFrame = selectionBoundsRef.current && pointInBounds(point, selectionBoundsRef.current);
     if (!hit && !withinFrame) setSelectedArrowId(null);
-    if (!selecting && !hit && isStylusOnly && !pen) return;
+    if (!selecting && !hit && isStylusOnly && e.pointerType === 'touch') return;
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -2577,7 +2607,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       // A synthetic pointer may have no active capture.
     }
 
-    if (hit || ((selecting || !pen) && withinFrame)) {
+    if (hit || ((selecting || !inkPointer) && withinFrame)) {
       beginObjectMove(e, hit);
       return;
     }
@@ -2595,7 +2625,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
     const isEraserNow = isSpenEraserArmedRef.current || selectedToolRef.current === 'eraser';
     const startPoint = getCanvasPoint(e);
-    if (pen && isAppleTablet) e.preventDefault();
+    if ((pen && isAppleTablet) || fingerDraw) e.preventDefault();
     onInkActivity?.();
 
     if (isEraserNow) {
@@ -2620,12 +2650,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       updateArrowDraft(getPagePoint(e.clientX, e.clientY));
       return;
     }
-    if (e.pointerType === 'touch') {
+    if (e.pointerType === 'touch' && activeTouchDrawPointerRef.current !== e.pointerId) {
       const tap = touchTap.current;
       if (tap?.pointer === e.pointerId && Math.hypot(e.clientX - tap.client.x, e.clientY - tap.client.y) >= SELECTION_TAP_SLOP) {
         clearTouchTap();
         lastTextTap.current = null;
       }
+      return;
+    }
+    if (e.pointerType === 'touch' && (isPinchingRef.current || touchCountRef.current >= 2)) {
+      abortActiveCanvasDrag();
       return;
     }
     if (isPinchingRef.current && e.pointerType !== 'pen') return;
@@ -2638,7 +2672,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
     if (e.pointerType === 'mouse' && !e.buttons) handleHover(e);
     if (transformDragRef.current || activeTool === 'select' || activeTool === 'text') return;
-    if (isStylusOnly && e.pointerType !== 'pen') return;
+    if (isStylusOnly && e.pointerType === 'touch') return;
 
     if (e.pointerType === 'pen' && !spenTipDownRef.current) {
       if (isStylusActiveRef.current) handlePointerUp(e);
@@ -2745,6 +2779,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
     if (isPinchingRef.current && e.pointerType !== 'pen') return;
     if (e.pointerType === 'touch') {
+      if (activeTouchDrawPointerRef.current === e.pointerId) {
+        activeTouchDrawPointerRef.current = null;
+        commitActiveDrag();
+        return;
+      }
       const tap = touchTap.current;
       if (tap?.pointer === e.pointerId) {
         clearTouchTap();
@@ -2773,6 +2812,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       selectionPointerRef.current = null;
       marqueeRef.current = null;
       setMarquee(null);
+      return;
+    }
+    if (e.pointerType === 'touch' && activeTouchDrawPointerRef.current === e.pointerId) {
+      activeTouchDrawPointerRef.current = null;
+      abortActiveCanvasDrag();
       return;
     }
     if (e.pointerType !== 'touch') handlePointerUp(e);
@@ -3146,7 +3190,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       onScribbleToText={onScribbleToText}
       hasStrokes={strokes.length > 0}
       isStylusOnly={isStylusOnly}
-      onToggleStylusOnly={() => setIsStylusOnly(!isStylusOnly)}
+      onToggleStylusOnly={() => {
+        const next = !isStylusOnly;
+        setIsStylusOnly(next);
+        onChangeStylusOnly?.(next);
+      }}
       onOpenSPenMenu={() => openQuickMenu(null)}
       onToggleSPenLog={toggleSpenLog}
       lastWritingTool={lastWritingToolRef.current}

@@ -276,7 +276,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Stylus-Only Palm Shield
                   </p>
                   <p className="text-[11px] text-ink-muted-light dark:text-ink-muted-dark mt-0.5">
-                    Use the stylus for ink and keep touch available for selection
+                    On: stylus inks, 1 finger pans &amp; selects. Off: draw with 1 finger and pan with 2 fingers.
                   </p>
                 </div>
                 <input

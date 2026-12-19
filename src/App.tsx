@@ -36,6 +36,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { getNoteTemplate } from './utils/templates';
 import { plainTextToNoteHtml, sanitizeNoteHtml } from './utils/noteHtml';
 import { notePages, removeNotePage, updateNotePage } from './utils/notePages';
+import { canMoveNoteUnder } from './utils/noteHierarchy';
 import { useKeyboardViewport } from './utils/useKeyboardViewport';
 
 function mergeSyncResult(
@@ -561,14 +562,16 @@ export default function App() {
     updateActivePage({ arrows });
   };
 
-  // Create New Note (optionally from a template)
-  const handleCreateNote = async (templateId?: string) => {
+  // Create New Note (optionally from a template and/or nested under a parent note)
+  const handleCreateNote = async (templateId?: string, parentId?: string) => {
     const now = Date.now();
     lastLocalEditTimeRef.current = now;
     const template = getNoteTemplate(templateId);
+    const validParent = parentId && notesRef.current.some((n) => n.id === parentId) ? parentId : undefined;
     const newNote: Note = {
       id: `note-${now}-${Math.random().toString(36).substr(2, 6)}`,
       title: template.title || 'Untitled Note',
+      ...(validParent ? { parentId: validParent } : {}),
       content: template.content,
       inkStrokes: [],
       tags: [...template.tags],
@@ -612,15 +615,30 @@ export default function App() {
     await setActiveNoteId(id);
   };
 
-  // Delete Note
+  // Delete Note (promoting any direct children so sub-notes are never lost or orphaned)
   const handleDeleteNote = async (id: string) => {
     if (deletingNotes.current.has(id)) return;
     const removed = notesRef.current.find((note) => note.id === id);
     if (!removed) return;
     deletingNotes.current.add(id);
-    const remaining = notesRef.current.filter((n) => n.id !== id);
+    const now = Date.now();
+    const childSnapshots = notesRef.current.filter((n) => n.parentId === id);
+    const promotedById = new Map<string, Note>();
+    for (const child of childSnapshots) {
+      const { parentId: _oldParent, ...rest } = child;
+      const promoted: Note = {
+        ...rest,
+        ...(removed.parentId ? { parentId: removed.parentId } : {}),
+        updatedAt: Math.max(now, child.updatedAt + 1),
+      };
+      promotedById.set(child.id, promoted);
+    }
+    const remaining = notesRef.current
+      .filter((n) => n.id !== id)
+      .map((n) => promotedById.get(n.id) ?? n);
     setNotes(remaining);
     notesRef.current = remaining;
+    for (const promoted of promotedById.values()) scheduleSave(promoted);
 
     if (activeNoteIdRef.current === id) {
       const nextId = remaining[0]?.id ?? null;
@@ -636,13 +654,34 @@ export default function App() {
       setSaveError(failedSaves.current.size > 0);
     } catch (err) {
       console.error('Failed to delete note:', err);
-      notesRef.current = [removed, ...notesRef.current];
+      const originalChildren = new Map(childSnapshots.map((c) => [c.id, c]));
+      notesRef.current = [removed, ...notesRef.current.map((n) => originalChildren.get(n.id) ?? n)];
       setNotes(notesRef.current);
+      for (const original of childSnapshots) scheduleSave(original);
       setSaveError(true);
     } finally {
       deletingNotes.current.delete(id);
     }
     runAutoSync();
+  };
+
+  // Move Note under a parent note (or to top level when newParentId is undefined)
+  const handleMoveNote = (noteId: string, newParentId?: string) => {
+    const targetParent = newParentId?.trim() || undefined;
+    if (!canMoveNoteUnder(notesRef.current, noteId, targetParent)) return;
+    const target = notesRef.current.find((n) => n.id === noteId);
+    if (!target) return;
+    const now = Date.now();
+    lastLocalEditTimeRef.current = now;
+    const { parentId: _previousParent, ...rest } = target;
+    const updated: Note = {
+      ...rest,
+      ...(targetParent ? { parentId: targetParent } : {}),
+      updatedAt: Math.max(now, target.updatedAt + 1),
+    };
+    notesRef.current = notesRef.current.map((note) => note.id === noteId ? updated : note);
+    setNotes(notesRef.current);
+    scheduleSave(updated);
   };
 
   // Toggle Pin Note
@@ -948,6 +987,7 @@ export default function App() {
           onCreateNote={handleCreateNote}
           onDeleteNote={handleDeleteNote}
           onTogglePin={handleTogglePin}
+          onMoveNote={handleMoveNote}
           isPhone={isPhone}
           isDrawer={!isPhone && !isDockedWorkspace}
           isOpen={isPhone ? showPhoneNotes : isSidebarOpen}
@@ -1050,6 +1090,7 @@ export default function App() {
               defaultEraserWidth={settings.defaultEraserWidth}
               defaultEraserMode={settings.defaultEraserMode}
               defaultStylusOnly={settings.stylusOnly}
+              onChangeStylusOnly={(stylusOnly) => void handleUpdateSettings({ stylusOnly })}
               spenHoldEraseMs={settings.spenHoldEraseMs}
               spenDoublePressOpensMenu={settings.spenDoublePressOpensMenu}
               background={activePage.inkBackground}

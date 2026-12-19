@@ -399,8 +399,8 @@ export const PenToolbar: React.FC<PenToolbarProps> = ({
           onClick={onToggleStylusOnly}
           title={
             isStylusOnly
-              ? 'Ink input is limited to the stylus'
-              : 'Limit ink input to the stylus'
+              ? 'Stylus only: ink uses stylus, fingers pan & select'
+              : 'Finger drawing on: draw with 1 finger, pan with 2 fingers'
           }
           aria-pressed={isStylusOnly}
           aria-label="Limit ink input to the stylus"

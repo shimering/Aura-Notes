@@ -65,10 +65,12 @@ export function parseNoteData(value: unknown): Note | null {
     || !Array.isArray(value.tags) || !value.tags.every((tag) => typeof tag === 'string')
     || typeof value.color !== 'string'
     || (value.pinned !== undefined && typeof value.pinned !== 'boolean')
+    || (value.parentId !== undefined && (typeof value.parentId !== 'string' || !value.parentId.trim()))
     || (value.firstPageId !== undefined && (typeof value.firstPageId !== 'string' || !value.firstPageId.trim()))
     || (value.extraPages !== undefined && !Array.isArray(value.extraPages))) return null;
 
   const note = { ...value, content: sanitizeNoteHtml(value.content) } as unknown as Note;
+  if (note.parentId === note.id) delete note.parentId;
   if (Array.isArray(value.extraPages)) {
     const ids = new Set([note.firstPageId ?? note.id]);
     note.extraPages = [];
