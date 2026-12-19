@@ -117,12 +117,13 @@ describe('note persistence in the workspace', () => {
     await saveNote(note('second'));
     await mount();
 
-    const pins = [...container.querySelectorAll<HTMLButtonElement>('[title="Pin to top"]')];
-    expect(pins).toHaveLength(2);
-    await act(async () => {
-      for (const pin of pins) pin.click();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
+    const toggles = [...container.querySelectorAll<HTMLButtonElement>('[aria-label^="Actions for "]')];
+    expect(toggles).toHaveLength(2);
+    for (const toggle of toggles) {
+      await act(async () => toggle.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('[title="Pin to top"]')?.click());
+    }
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 
     expect((await getNoteById('first'))?.pinned).toBe(true);
     expect((await getNoteById('second'))?.pinned).toBe(true);
@@ -160,7 +161,19 @@ describe('note persistence in the workspace', () => {
     await mount();
     expect(container.textContent).toContain('vault-deleted');
     const heading = [...container.querySelectorAll('h3')].find((el) => el.textContent === 'keep-edit');
-    const pin = heading?.parentElement?.querySelector<HTMLButtonElement>('[title="Pin to top"]');
+    const row = heading?.closest<HTMLElement>('[data-note-drop-id]');
+    expect(row?.querySelector('[title="Pin to top"]')).toBeNull();
+    const toggle = row?.querySelector<HTMLButtonElement>('[aria-label="Actions for keep-edit"]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      toggle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+    await act(async () => toggle?.click());
+    const pin = row?.querySelector<HTMLButtonElement>('[title="Pin to top"]');
     expect(pin).toBeDefined();
     await act(async () => pin?.click());
     await act(async () => {
@@ -328,6 +341,11 @@ describe('note persistence in the workspace', () => {
 
     // 5. Deleting folder Q4 promotes its children to Work without losing them.
     vi.stubGlobal('confirm', () => true);
+    expect(q4El.querySelector('[aria-label="Delete folder"]')).toBeNull();
+    await act(async () => {
+      q4El.querySelector<HTMLButtonElement>('[aria-label="Actions for Q4"]')!.click();
+    });
+    expect(q4El.querySelector('[aria-label="Rename folder Q4"]')).toBeTruthy();
     await act(async () => {
       q4El.querySelector<HTMLButtonElement>('[aria-label="Delete folder"]')!.click();
     });

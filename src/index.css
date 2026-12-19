@@ -1934,6 +1934,9 @@ main[data-tablet-focus] .note-desk { inset: 0 !important; }
   background: var(--notes-ui-active);
   color: var(--notes-ui-accent);
 }
+.notes-row-actions-panel {
+  border-color: var(--notes-ui-line);
+}
 .note-parent-crumb {
   display: inline-flex;
   align-items: center;

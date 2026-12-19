@@ -99,6 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [isTemplateMenuOpen, setIsTemplateMenuOpen] = useState(false);
   const [tagEditorNoteId, setTagEditorNoteId] = useState<string>();
+  const [expandedActionsNoteId, setExpandedActionsNoteId] = useState<string | null>(null);
   const [phoneMoveOpen, setPhoneMoveOpen] = useState(false);
   const [openFolderPath, setOpenFolderPath] = useState<string[]>([]);
   const [pendingFolderPrompt, setPendingFolderPrompt] = useState<PendingFolderPrompt | null>(null);
@@ -115,6 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const templateMenuRef = useRef<HTMLDivElement>(null);
+  const actionsTriggerRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const columnsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listPosition = useRef(0);
@@ -250,7 +252,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if ((!actionsNote || !isPhone || !isOpen) && actionsDialog.current?.open) {
       actionsDialog.current.close();
     }
-  }, [actionsNote, isPhone, isOpen]);
+    if (!isOpen || (expandedActionsNoteId && !notes.some((n) => n.id === expandedActionsNoteId))) {
+      setExpandedActionsNoteId(null);
+    }
+  }, [actionsNote, expandedActionsNoteId, isPhone, isOpen, notes]);
 
   useEffect(() => {
     if (!isTemplateMenuOpen) return;
@@ -759,8 +764,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
           </div>
-        ) : (
+        ) : (() => {
+          const isActionsExpanded = expandedActionsNoteId === note.id;
+          const rowActionsId = `note-row-actions-${note.id}`;
+          const closeRowActions = (restoreFocus = false) => {
+            setExpandedActionsNoteId((current) => (current === note.id ? null : current));
+            if (restoreFocus) actionsTriggerRefs.current.get(note.id)?.focus();
+          };
+          return (
           <div
+            onKeyDown={(event) => {
+              if (isActionsExpanded && event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeRowActions(true);
+              }
+            }}
             className={`group relative p-3 rounded-2xl cursor-pointer transition-all ${
               isFolder
                 ? `folder-row${isFolderOpen ? ' note-row-active ring-1 ring-violet-500/45 dark:ring-violet-400/50' : ' hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'}`
@@ -770,7 +789,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }`}
             {...rowDragProps}
           >
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-1">
               <h3 className="font-medium text-sm text-ink-light dark:text-ink-dark truncate flex-1 min-w-0">
                 <button
                   type="button"
@@ -799,17 +818,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
               </h3>
-              <div className="notes-row-actions relative z-10 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+              <div className={`notes-row-actions relative z-10 flex items-center flex-shrink-0 transition-opacity ${
+                isActionsExpanded ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+              }`}>
+                <button
+                  ref={(el) => {
+                    if (el) actionsTriggerRefs.current.set(note.id, el);
+                    else actionsTriggerRefs.current.delete(note.id);
+                  }}
+                  type="button"
+                  aria-label={`Actions for ${title}`}
+                  aria-expanded={isActionsExpanded}
+                  aria-controls={isActionsExpanded ? rowActionsId : undefined}
+                  title={isActionsExpanded ? 'Hide actions' : 'Show actions'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExpandedActionsNoteId(isActionsExpanded ? null : note.id);
+                  }}
+                  className="notes-row-actions-toggle min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-ink-muted-light dark:text-ink-muted-dark"
+                >
+                  {isActionsExpanded
+                    ? <X className="w-4 h-4" aria-hidden="true" />
+                    : <Ellipsis className="w-4 h-4" aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+
+            {isActionsExpanded && (
+              <div
+                id={rowActionsId}
+                role="group"
+                aria-label={`Actions for ${title}`}
+                className="notes-row-actions notes-row-actions-panel relative z-10 flex items-center justify-end gap-1 mt-1 pt-1 border-t border-black/10 dark:border-white/10"
+              >
                 {isFolder && onRenameFolder && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      closeRowActions();
                       openRenameFolderPrompt(note);
                     }}
                     title="Rename folder"
                     aria-label={`Rename folder ${title}`}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 text-ink-muted-light dark:text-ink-muted-dark"
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-ink-muted-light dark:text-ink-muted-dark"
                   >
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -818,12 +870,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    closeRowActions();
                     onTogglePin(note.id);
                   }}
                   title={note.pinned ? 'Unpin' : 'Pin to top'}
                   aria-label={note.pinned ? 'Unpin' : 'Pin to top'}
-                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 ${
-                    note.pinned ? 'text-amber-500' : 'text-ink-muted-light dark:text-ink-muted-dark'
+                  aria-pressed={!!note.pinned}
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10 ${
+                    note.pinned ? 'text-amber-500 ring-1 ring-amber-500/40' : 'text-ink-muted-light dark:text-ink-muted-dark'
                   }`}
                 >
                   <Pin className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -832,16 +886,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    closeRowActions();
                     confirmDelete(note);
                   }}
                   title={isFolder ? 'Delete folder' : 'Delete note'}
                   aria-label={isFolder ? 'Delete folder' : 'Delete note'}
-                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-red-400 hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
-            </div>
+            )}
 
             {!isFolder && (
               <>
@@ -875,7 +930,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </>
             )}
           </div>
-        )}
+          );
+        })()}
       </React.Fragment>
     );
   };
