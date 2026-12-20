@@ -273,15 +273,17 @@ export function tableDimensions(table: HTMLTableElement, cell: HTMLTableCellElem
   };
 }
 
-export function setTableDimension(table: HTMLTableElement, cell: HTMLTableCellElement | number, axis: 'row' | 'column', size: number) {
+export function setTableDimension(table: HTMLTableElement, cell: HTMLTableCellElement | number, axis: 'row' | 'column', size: number, count = 1) {
   if (!Number.isFinite(size)) return;
   const index = typeof cell === 'number' ? cell : axis === 'row'
     ? (cell.parentElement as HTMLTableRowElement).rowIndex : logicalColumn(cell);
   const pixels = `${Math.max(24, Math.min(1200, Math.round(size)))}px`;
-  if (axis === 'row') table.rows[index].style.height = pixels;
+  if (axis === 'row') {
+    for (let i = index; i < index + count; i++) table.rows[i].style.height = pixels;
+  }
   else {
     const columns = ensureTableColumns(table);
-    (columns.children[index] as HTMLElement).style.width = pixels;
+    for (let i = index; i < index + count; i++) (columns.children[i] as HTMLElement).style.width = pixels;
     fitTable(table, columns);
   }
 }
@@ -491,4 +493,17 @@ export function setTableCount(table: HTMLTableElement, axis: 'row' | 'column', c
   }
   recalculateTable(table);
   return true;
+}
+
+
+export function resizeGroup(range: TableRange | null, axis: 'row' | 'column', index: number) {
+  if (range) {
+    const row = axis === 'row';
+    const full = row ? range.left === 0 && range.right === range.grid[0].length
+      : range.top === 0 && range.bottom === range.grid.length;
+    const start = row ? range.top : range.left;
+    const end = row ? range.bottom : range.right;
+    if (full && index >= start && index < end) return { start, count: end - start };
+  }
+  return { start: index, count: 1 };
 }

@@ -1392,3 +1392,81 @@ it('taps and drags table count handles, commits on release and cancels safely', 
   expect(save.mock.lastCall?.[0]).not.toContain('>b<');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+function mountRangeTable() {
+  const editor = createRef<TextEditorRef>();
+  const save = vi.fn();
+  const note = { id: 'multi-size', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  act(() => root.render(<InkCanvas noteId={note.id} isTablet pageLayout="canvas" strokes={[]} onChangeStrokes={onChangeStrokes}
+    onChangeBackground={() => {}} onScribbleToText={() => {}} textEditor={editor}
+    textLayer={<TextEditor ref={editor} note={note} onChangeContent={save} embedded />} />));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: (type: string) => type === 'text/plain' ? '1\t2\t3\n4\t5\t6\n7\t8\t9' : '' } });
+  act(() => { document.body.dispatchEvent(paste); });
+  const table = container.querySelector<HTMLTableElement>('[data-note-table] table')!;
+  const control = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+  const canvas = container.querySelector('.ink-canvas')!;
+  function drag(name: string, x: number, y: number, cancel = false) {
+    pointer(control(name), 'pointerdown', 10, 10, 'touch', 1);
+    pointer(canvas, 'pointermove', 10 + x, 10 + y, 'touch', 1);
+    pointer(canvas, cancel ? 'pointercancel' : 'pointerup', 10 + x, 10 + y);
+  }
+  return { table, control, drag, canvas, save };
+}
+
+it('drags across letters or numbers and resizes just those columns or rows together', async () => {
+  const { table, drag, save } = mountRangeTable();
+  const widths = () => Array.from(table.querySelectorAll('col'), col => col.style.width);
+  const heights = () => Array.from(table.rows, row => row.style.height);
+  drag('Select column B', 0, 0);
+  pointer(container.querySelector('[aria-label="Extend selection top right"]')!, 'pointerdown', 224, 0, 'touch', 1);
+  pointer(container.querySelector('.ink-canvas')!, 'pointermove', 260, 50, 'touch', 1);
+  pointer(container.querySelector('.ink-canvas')!, 'pointerup', 260, 50);
+  expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(6);
+  drag('Resize column C', 56, 0);
+  expect(widths()).toEqual(['112px', '140px', '140px']);
+  drag('Resize column B', 60, 0, true);
+  expect(widths()).toEqual(['112px', '140px', '140px']);
+  drag('Select row 2', 0, -32);
+  drag('Resize row 1', 0, 20);
+  expect(heights()).toEqual(['52px', '52px', '']);
+  expect(save.mock.lastCall?.[0]).toContain('height: 52px');
+  drag('Resize row 3', 0, 10);
+  expect(heights()).toEqual(['52px', '52px', '42px']);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});
+
+it('holds selected columns for actions, keeps data on denied cut and pastes a copied range', async () => {
+  const { table, drag, control, canvas } = mountRangeTable();
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('Denied')).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true,
+    value: { writeText, readText: async () => writeText.mock.lastCall?.[0] } });
+  function hold() {
+    vi.useFakeTimers();
+    try {
+      pointer(control('Select column B'), 'pointerdown', 130, 32, 'touch', 1);
+      act(() => vi.advanceTimersByTime(500));
+      pointer(canvas, 'pointerup', 130, 32);
+    } finally { vi.useRealTimers(); }
+  }
+  const action = (name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('.cell-action-menu button'))
+    .find(button => button.textContent === name)!;
+  try {
+    drag('Select column A', 112, 0);
+    hold();
+    expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(6);
+    await act(async () => action('Cut').click());
+    expect(table.textContent).toBe('123456789');
+    expect(writeText).toHaveBeenCalledWith('1\t2\n4\t5\n7\t8');
+    await act(async () => action('Cut').click());
+    expect(table.textContent).toBe('369');
+    hold();
+    await act(async () => action('Paste').click());
+    expect(table.textContent).toBe('123456789');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});

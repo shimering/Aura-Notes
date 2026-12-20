@@ -2190,3 +2190,32 @@ dialog.note-tools {
   outline: var(--grid-stroke) dashed #1477e6;
 }
 .table-count-preview[data-removing="true"] { background: #ef444439; outline-color: #dc2626; }
+
+.table-resize-handle[data-group] span {
+  background: #1477e6;
+  box-shadow: 0 0 0 2px white, 0 1px 5px #13417755;
+}
+.cell-action-menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border-radius: 14px;
+  background: #202535;
+  color: white;
+  box-shadow: 0 5px 22px #0f172a38;
+  font-size: 14px;
+  font-weight: 500;
+}
+.cell-action-menu button, .cell-action-menu [role="textbox"] {
+  min-height: 40px;
+  padding: 9px 13px;
+  border-radius: 10px;
+}
+.cell-action-menu button:disabled { opacity: .5; }
+.cell-action-menu button:is(:hover,:focus-visible,:active) { background: #ffffff25; }
+.cell-action-menu [role="status"] { flex-basis: 100%; padding: 6px 12px; }
+.cell-action-menu [role="textbox"] { user-select: text; -webkit-touch-callout: default; }

@@ -28,11 +28,12 @@ interface Props {
   placement: TextBlockLayout;
   zoom: number;
   onSelect: (a: GridPosition, b: GridPosition, whole?: boolean) => void;
+  onHeader: (event: PointerEvent, axis: Axis, index: number) => void;
   onMove: (event: PointerEvent) => void;
   onDrag: (event: PointerEvent, anchor: GridPosition) => void;
 }
 
-export function TableTouchControls({ selection, box, placement, zoom, onSelect, onMove, onDrag, preview, onCountDrag, onCountChange }: Props) {
+export function TableTouchControls({ selection, box, placement, zoom, onSelect, onHeader, onMove, onDrag, preview, onCountDrag, onCountChange }: Props) {
   const { table, top, bottom, left, right } = selection;
   const { x, y } = tableTracks(table, box);
   const cols = x.length - 1, rows = y.length - 1;
@@ -91,12 +92,16 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
       {x.slice(0, -1).map((pos, i) => (
         <button key={'c' + i} type="button" className="table-axis" aria-label={'Select column ' + columnName(i)}
           data-active={i >= left && i < right} style={{ top: headerY, left: pos, width: x[i+1] - pos, height: size }}
-          onClick={() => onSelect({ row: 0, column: i }, { row: rows - 1, column: i })}>{columnName(i)}</button>
+          onPointerDown={event => onHeader(event, 'column', i)}
+          onContextMenu={event => event.preventDefault()}
+          onClick={event => { if (event.detail === 0) onSelect({ row: 0, column: i }, { row: rows - 1, column: i }); }}>{columnName(i)}</button>
       ))}
       {y.slice(0, -1).map((pos, i) => (
         <button key={'r' + i} type="button" className="table-axis" aria-label={'Select row ' + (i+1)}
           data-active={i >= top && i < bottom} style={{ left: headerX, top: pos, height: y[i+1] - pos, width: size }}
-          onClick={() => onSelect({ row: i, column: 0 }, { row: i, column: cols - 1 })}>{i+1}</button>
+          onPointerDown={event => onHeader(event, 'row', i)}
+          onContextMenu={event => event.preventDefault()}
+          onClick={event => { if (event.detail === 0) onSelect({ row: i, column: 0 }, { row: i, column: cols - 1 }); }}>{i+1}</button>
       ))}
       <button type="button" className="table-move-grip" aria-label="Move table" title="Drag to move or tap to select the table"
         style={{ left: headerX + size / 2, top: headerY + size / 2, width: 38 * unit, height: 38 * unit }}
