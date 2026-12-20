@@ -83,6 +83,9 @@ export function sanitizeNoteHtml(html: string): string {
           && /^[A-Za-z0-9_-]{6,64}$/.test(attribute.attrValue);
       } else if (['colspan', 'rowspan'].includes(attribute.attrName)) {
         attribute.keepAttr = ['TD', 'TH'].includes(node.nodeName) && /^[1-9]\d{0,2}$/.test(attribute.attrValue);
+      } else if (attribute.attrName === 'data-merge-slot') {
+        attribute.keepAttr = node.nodeName === 'DIV' && /^\d{1,3},\d{1,3}$/.test(attribute.attrValue)
+          && ['TD', 'TH'].includes(node.parentElement?.nodeName ?? '');
       } else if (attribute.attrName === 'data-cell-formula') {
         attribute.keepAttr = ['TD', 'TH'].includes(node.nodeName) && cellFormula.test(attribute.attrValue);
       } else if (attribute.attrName === 'style') {
@@ -111,7 +114,7 @@ export function sanitizeNoteHtml(html: string): string {
       ALLOWED_TAGS: tags,
       ALLOWED_ATTR: ['style', 'color', 'start', 'reversed', 'value', 'align', 'size', 'face',
         'src', 'alt', 'href', 'download', 'data-picture-wrap', 'data-picture-layer', 'data-note-positioned', 'data-note-table',
-        'data-note-id', 'data-cell-formula', 'colspan', 'rowspan'],
+        'data-note-id', 'data-cell-formula', 'data-merge-slot', 'colspan', 'rowspan'],
       ADD_DATA_URI_TAGS: ['a'],
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,

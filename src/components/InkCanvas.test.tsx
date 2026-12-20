@@ -1153,3 +1153,41 @@ it.each(['paper', 'empty text box', 'paste menu'])('pastes a native table via %s
   expect(save.mock.lastCall?.[0]).toContain('20');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+it.each(['tap', 'drag', 'shift-click'])('selects a rectangle by %s, merges and unmerges without moving the table', async (method) => {
+  const editorRef = createRef<TextEditorRef>();
+  const note = { id: 'merge', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  const save = vi.fn();
+  act(() => root.render(<InkCanvas noteId={note.id} strokes={[]} onChangeStrokes={onChangeStrokes}
+    onChangeBackground={() => {}} onScribbleToText={() => {}} textEditor={editorRef}
+    textLayer={<TextEditor ref={editorRef} note={note} onChangeContent={save} embedded />} />));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: (type: string) => type === 'text/plain' ? 'A\tB\nC\tD' : '' } });
+  act(() => { document.body.dispatchEvent(paste); });
+  const table = container.querySelector<HTMLTableElement>('[data-note-table] table')!;
+  const button = (label: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === label)!;
+  const end = table.rows[1].cells[1];
+  if (method === 'shift-click') {
+    const event = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, shiftKey: true, button: 0 });
+    Object.assign(event, { pointerType: 'mouse', pointerId: 1, isPrimary: true });
+    act(() => { end.dispatchEvent(event); });
+    pointer(end, 'pointerup', 140, 44, 'mouse');
+  } else {
+    act(() => button('Select cells').click());
+    if (method === 'drag') {
+      pointer(table.rows[0].cells[0], 'pointerdown', 5, 5, 'touch', 1);
+      pointer(end, 'pointermove', 140, 44, 'touch', 1);
+    } else pointer(end, 'pointerdown', 140, 44, 'touch', 1);
+    pointer(end, 'pointerup', 140, 44);
+  }
+  expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(4);
+  expect(button('Merge cells').disabled).toBe(false);
+  act(() => button('Merge cells').click());
+  expect(table.querySelectorAll('td')).toHaveLength(1);
+  expect(save.mock.lastCall?.[0]).toContain('colspan="2"');
+  expect(save.mock.lastCall?.[0]).not.toContain('data-range-cell');
+  act(() => button('Unmerge').click());
+  expect(Array.from(table.querySelectorAll('td'), cell => cell.textContent)).toEqual(['A','B','C','D']);
+  expect(save.mock.lastCall?.[0]).not.toContain('colspan');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});

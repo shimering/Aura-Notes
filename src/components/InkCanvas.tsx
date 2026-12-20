@@ -39,7 +39,7 @@ import {
   pointInTextLayer, snapObjectMove, transformBox, transformPicture,
 } from '../utils/pageObjects';
 import { clipboardTable } from '../utils/clipboardTable';
-import { dimensionSize, dimensionTarget, pasteTableAt, setTableDimension, tableBoxSelector } from '../utils/noteTable';
+import { cellRange, mergeCells, unmergeCell, dimensionSize, dimensionTarget, pasteTableAt, setTableDimension, tableBoxSelector } from '../utils/noteTable';
 import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
 import { useTabletTools } from './TabletTools';
@@ -232,11 +232,11 @@ function inkObjects(strokes: Stroke[]) {
   return objects;
 }
 
-function tableCellAt(box: HTMLElement, client: Point) {
+function tableCellAt(box: HTMLElement, client: Point, fallback = true) {
   return Array.from(box.querySelectorAll<HTMLTableCellElement>('td, th')).find((cell) => {
     const rect = cell.getBoundingClientRect();
     return pointInBounds(client, rect);
-  }) ?? box.querySelector<HTMLTableCellElement>('td, th');
+  }) ?? (fallback ? box.querySelector<HTMLTableCellElement>('td, th') : null);
 }
 
 function ribbonButton(label: string, Icon: LucideIcon, action: () => void) {
@@ -408,6 +408,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const canvasPointerType = useRef('');
   const selectedBoxesRef = useRef<HTMLElement[]>([]);
   const [tableCell, setTableCell] = useState<HTMLTableCellElement | null>(null);
+  const [cellEnd, setCellEnd] = useState<HTMLTableCellElement | null>(null);
+  const cellDrag = useRef<{ pointer: number; start: HTMLTableCellElement; moved: boolean } | null>(null);
   const [editActions, setEditActions] = useState(false);
   const [marquee, setMarquee] = useState<MarqueeGeometry | null>(null);
   const marqueeRef = useRef<MarqueeGeometry | null>(null);
@@ -558,6 +560,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     setSelectedBoxes(boxes);
     setEditActions(false);
     setTableCell(null);
+    setCellEnd(null);
+    cellDrag.current = null;
   }, [setHover]);
 
   const selectObject = (object: ObjectHit) => {
@@ -700,6 +704,19 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       editor.removeEventListener('load', remeasure, true);
     };
   }, [arrows.length, controlledTextBox, getEditor, selectedBoxes, selectedPictures, setSelection, tableCell]);
+
+  const range = useMemo(() => tableCell && cellEnd ? cellRange(tableCell, cellEnd) : null,
+    [tableCell, cellEnd, objectSizeVersion]);
+  useLayoutEffect(() => {
+    if (!range) {
+      if (cellEnd) setCellEnd(null);
+      return;
+    }
+    for (const cell of range.cells.keys()) cell.dataset.rangeCell = 'true';
+    return () => {
+      for (const cell of range.cells.keys()) delete cell.dataset.rangeCell;
+    };
+  }, [range, cellEnd]);
 
   const previousDefaultTool = useRef(defaultTool);
   useEffect(() => {
@@ -1467,7 +1484,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       updateGesture(touches);
       if (isPinchingRef.current) {
         event.preventDefault();
-      } else if (touches.length === 1 && !transformDragRef.current && !arrowDragRef.current &&
+      } else if (touches.length === 1 && !cellDrag.current && !transformDragRef.current && !arrowDragRef.current &&
         !isStylusActiveRef.current && !spenTipDownRef.current &&
         !findInkUiControl(event.target)) {
         const [touch] = touches;
@@ -1492,7 +1509,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const touches = touchesInViewport(event);
       updateGesture(touches);
       if (!isPinchingRef.current) {
-        if (transformDragRef.current) {
+        if (transformDragRef.current || cellDrag.current) {
           event.preventDefault();
           return;
         }
@@ -2246,6 +2263,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        setCellEnd(null);
+        cellDrag.current = null;
         if (arrowDraftRef.current) {
           arrowDraftRef.current = null;
           setArrowDraft(null);
@@ -2461,6 +2480,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       if (!table) return;
       event.preventDefault();
       if (tableCell && getEditor()?.contains(tableCell)) {
+        setCellEnd(null);
         const first = pasteTableAt(tableCell, table);
         if (first) {
           setTableCell(first);
@@ -2695,6 +2715,13 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     touchTap.current = tap;
   };
 
+  const rangeTarget = (e: React.PointerEvent) => {
+    const table = tableCell?.closest('table');
+    if (!table) return null;
+    const direct = (e.target as Element).closest<HTMLTableCellElement>('td, th');
+    return direct && table.contains(direct) ? direct : tableCellAt(table, { x: e.clientX, y: e.clientY }, false);
+  };
+
   const handlePointerDown = (e: React.PointerEvent) => {
     canvasPointerType.current = e.pointerType;
     const pen = e.pointerType === 'pen';
@@ -2705,7 +2732,21 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if ((!pen && isPinchingRef.current) || transformDragRef.current || selectionPointerRef.current !== null) return;
     if (pen && !spenTipDownRef.current) return;
     const target = e.target as Element;
-    if (isInkUiTarget(target) || (!pen && !arrowModeRef.current && target.closest('a[href]'))) return;
+    if (isInkUiTarget(target)) return;
+    if (tableCell && (range || e.shiftKey) && e.isPrimary && e.button === 0) {
+      const cell = rangeTarget(e);
+      if (cell) {
+        e.preventDefault();
+        clearTouchTap();
+        textEditor?.current?.finishEditing();
+        cellDrag.current = { pointer: e.pointerId, start: cell, moved: false };
+        setCellEnd(cell);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        return;
+      }
+      setCellEnd(null);
+    }
+    if (!pen && !arrowModeRef.current && target.closest('a[href]')) return;
 
     const client = { x: e.clientX, y: e.clientY };
     const point = getPagePoint(client.x, client.y);
@@ -2803,6 +2844,17 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   // Pointer Move (coalesced 120Hz events loop)
   const handlePointerMove = (e: React.PointerEvent) => {
+    const drag = cellDrag.current;
+    if (drag?.pointer === e.pointerId) {
+      if (isPinchingRef.current) return;
+      const cell = rangeTarget(e);
+      if (cell && (drag.moved || cell !== drag.start)) {
+        if (!drag.moved && !e.shiftKey) setTableCell(drag.start);
+        drag.moved = true;
+        setCellEnd(cell);
+      }
+      return;
+    }
     if (arrowDraftRef.current) {
       updateArrowDraft(getPagePoint(e.clientX, e.clientY));
       return;
@@ -2931,6 +2983,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   // End the drag without changing the independent side-button state.
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (cellDrag.current?.pointer === e.pointerId) {
+      cellDrag.current = null;
+      return;
+    }
     if (arrowDraftRef.current) {
       finishArrowDraft(true);
       return;
@@ -2960,6 +3016,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   };
 
   const handlePointerCancel = (e: React.PointerEvent) => {
+    if (cellDrag.current?.pointer === e.pointerId) {
+      cellDrag.current = null;
+      return;
+    }
     if (arrowDraftRef.current) {
       arrowDraftRef.current = null;
       setArrowDraft(null);
@@ -2982,7 +3042,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   const handleDoubleClick = (e: React.MouseEvent) => {
     const target = e.target as Element;
-    if (canvasPointerType.current === 'touch' || arrowModeRef.current ||
+    if (range || canvasPointerType.current === 'touch' || arrowModeRef.current ||
       isInkUiTarget(target) || target.closest('[contenteditable="true"], a[href]')) return;
     const client = { x: e.clientX, y: e.clientY };
     const point = getPagePoint(client.x, client.y);
@@ -3215,10 +3275,24 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const pasteViewport = pasteMenu && scrollRef.current?.getBoundingClientRect();
   const pasteMenuWidth = pasteMenu?.useSystemPaste ? 264 : 196;
   const tableTools = tableCell && selectedTable && (
-    <TableToolbar cell={tableCell} onChangeCell={(cell) => {
-      setTableCell(cell);
-      if (cell && tableBox && selectedBoxesRef.current.length === 0) textEditor?.current?.editBox(tableBox, cell);
-    }} onSave={saveObjects} />
+    <TableToolbar cell={tableCell} range={range}
+      onSelectCells={() => {
+        textEditor?.current?.finishEditing();
+        setCellEnd(range ? null : tableCell);
+      }}
+      onMergeChange={(merge) => {
+        textEditor?.current?.finishEditing();
+        const result = merge && cellEnd ? mergeCells(tableCell, cellEnd) : unmergeCell(tableCell);
+        if (!result) return;
+        setCellEnd(null);
+        setTableCell(result);
+        saveObjects();
+      }}
+      onChangeCell={(cell) => {
+        setCellEnd(null);
+        setTableCell(cell);
+        if (cell && tableBox && selectedBoxesRef.current.length === 0) textEditor?.current?.editBox(tableBox, cell);
+      }} onSave={saveObjects} />
   );
   const selectedArrow = selectedArrowId ? arrows.find((arrow) => arrow.id === selectedArrowId) ?? null : null;
   const updateArrow = (arrow: NoteArrow) => {

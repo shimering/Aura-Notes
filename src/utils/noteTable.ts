@@ -73,6 +73,113 @@ function renderGrid(table: HTMLTableElement, grid: Grid, width: number) {
   ensureTableColumns(table);
 }
 
+export function cellRange(start: Cell, end: Cell) {
+  const table = start.closest('table');
+  if (!table || table !== end.closest('table')) return null;
+  const grid = tableGrid(table);
+  const row = (cell: Cell) => (cell.parentElement as HTMLTableRowElement).rowIndex;
+  const column = (cell: Cell) => grid[row(cell)].indexOf(cell);
+  const top = Math.min(row(start), row(end));
+  const bottom = Math.max(row(start) + start.rowSpan, row(end) + end.rowSpan);
+  const left = Math.min(column(start), column(end));
+  const right = Math.max(column(start) + start.colSpan, column(end) + end.colSpan);
+  const cells = new Map<Cell, { r: number; c: number }>();
+  let error = '';
+  for (let r = top; r < bottom; r++) {
+    for (let c = left; c < right; c++) {
+      const cell = grid[r]?.[c];
+      if (!cell) return null;
+      if (cells.has(cell)) continue;
+      if (grid[r - 1]?.[c] === cell || grid[r][c - 1] === cell ||
+          r + cell.rowSpan > bottom || c + cell.colSpan > right) {
+        error = 'Select the entire merged cell or unmerge it first.';
+      }
+      cells.set(cell, { r: r - top, c: c - left });
+    }
+  }
+  if (bottom - top > 999 || right - left > 999) error = 'Select at most 999 rows and columns.';
+  if (cells.size > 1 && [...cells.keys()].some(cell => cell.dataset.cellFormula)) {
+    error = 'Clear formulas in the selected cells before merging.';
+  }
+  const label = columnName(left) + (top + 1) + ':' + columnName(right - 1) + bottom;
+  return { table, grid, cells, top, bottom, left, right, label, error };
+}
+
+function savedParts(cell: Cell) {
+  const parts = new Map<string, HTMLElement>();
+  if (cell.dataset.cellFormula || !cell.childNodes.length) return null;
+  for (const node of Array.from(cell.childNodes)) {
+    if (!(node instanceof HTMLElement) || !node.dataset.mergeSlot) return null;
+    const [r, c] = node.dataset.mergeSlot.split(',').map(Number);
+    if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 ||
+        r >= cell.rowSpan || c >= cell.colSpan || parts.has(r + ',' + c)) return null;
+    parts.set(r + ',' + c, node);
+  }
+  return parts;
+}
+
+export function mergeCells(start: Cell, end: Cell) {
+  const range = cellRange(start, end);
+  if (!range || range.error || range.cells.size < 2) return null;
+  const { table, grid, cells, top, bottom, left, right } = range;
+  const first = grid[top][left];
+  const width = right - left;
+  const content = new Map<number, HTMLElement>();
+  for (const [cell, { r, c }] of cells) {
+    if (!cell.textContent?.trim() && !cell.querySelector('img,hr,a')) continue;
+    const parts = savedParts(cell);
+    if (parts) {
+      for (const [slot, part] of parts) {
+        const [y, x] = slot.split(',').map(Number);
+        part.dataset.mergeSlot = (r + y) + ',' + (c + x);
+        content.set((r + y) * width + c + x, part);
+      }
+      continue;
+    }
+    // Keep each value editable and remember its position across saves.
+    const part = document.createElement('div');
+    part.dataset.mergeSlot = r + ',' + c;
+    part.append(...Array.from(cell.childNodes));
+    content.set(r * width + c, part);
+  }
+  const ordered = document.createDocumentFragment();
+  for (const key of [...content.keys()].sort((a, b) => a - b)) ordered.append(content.get(key)!);
+  first.replaceChildren(content.size ? ordered : document.createElement('br'));
+  for (let r = top; r < bottom; r++) grid[r].fill(first, left, right);
+  renderGrid(table, grid, Math.max(...grid.map(line => line.length)));
+  recalculateTable(table);
+  return first;
+}
+
+export function unmergeCell(cell: Cell) {
+  const range = cellRange(cell, cell);
+  if (!range || (cell.rowSpan === 1 && cell.colSpan === 1)) return null;
+  const { table, grid, top, bottom, left, right } = range;
+  for (let r = top; r < bottom; r++) {
+    for (let c = left; c < right; c++) {
+      if (r === top && c === left) continue;
+      const empty = document.createElement(cell.localName === 'th' ? 'th' : 'td');
+      empty.style.cssText = cell.style.cssText;
+      empty.append(document.createElement('br'));
+      grid[r][c] = empty;
+    }
+  }
+
+  // Imported merges and free-form edits stay together in the top-left cell.
+  const parts = savedParts(cell);
+  if (parts) {
+    cell.replaceChildren(document.createElement('br'));
+    for (const [slot, part] of parts) {
+      const [r, c] = slot.split(',').map(Number);
+      grid[top + r][left + c].replaceChildren(...Array.from(part.childNodes));
+    }
+  }
+  renderGrid(table, grid, Math.max(...grid.map(line => line.length)));
+  recalculateTable(table);
+  return cell;
+}
+
+
 export function pasteTableAt(cell: Cell, source: HTMLTableElement) {
   const table = cell.closest('table')!;
   const grid = tableGrid(table);
