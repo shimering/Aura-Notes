@@ -2295,3 +2295,28 @@ dialog.note-tools {
   .table-action-trigger { bottom: calc(68px + env(safe-area-inset-bottom)); }
   .cell-action-menu.axis-panel { bottom: calc(124px + env(safe-area-inset-bottom)); }
 }
+
+.cell-align button[aria-pressed="true"] {
+  background: var(--ribbon-active, #dbeafe);
+  color: var(--ribbon-accent, #205eaa);
+}
+.format-sample {
+  font: bold 15px/16px sans-serif;
+  min-width: 18px;
+  border-bottom: 4px solid;
+}
+.ribbon-popover button[aria-pressed="true"] {
+  outline: 2px solid var(--ribbon-accent, #205eaa);
+  outline-offset: 2px;
+}
+.ribbon-command[aria-pressed="mixed"], .format-sample[data-color="mixed"] {
+  border-bottom: 3px dashed currentColor;
+}
+.cell-format input[data-swatch="none"] {
+  background: linear-gradient(135deg, white 46%, #ef4444 47% 53%, white 54%);
+}
+.cell-format input[data-swatch="mixed"], .format-sample[data-highlight="mixed"] {
+  background: repeating-linear-gradient(135deg, #94a3b8 0 4px, #e2e8f0 4px 8px);
+}
+.cell-format input:is([data-swatch="none"], [data-swatch="mixed"])::-webkit-color-swatch { opacity: 0; }
+.cell-format input:is([data-swatch="none"], [data-swatch="mixed"])::-moz-color-swatch { opacity: 0; }

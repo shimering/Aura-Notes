@@ -24,16 +24,18 @@ export const HIGHLIGHT_COLORS = [
 ];
 
 interface ColorPaletteProps {
+  color?: string;
+  highlight?: string;
   onSelectTextColor: (color: string) => void;
   onSelectHighlightColor: (color: string) => void;
 }
 
 export const ColorPalette: React.FC<ColorPaletteProps> = ({
-  onSelectTextColor,
+  color, highlight, onSelectTextColor,
   onSelectHighlightColor
 }) => {
   const [activeTab, setActiveTab] = useState<'text' | 'highlight'>('text');
-  const [customColor, setCustomColor] = useState('#2563eb');
+  const customColor = color && color !== 'mixed' ? color : '#000000';
 
   return (
     <div 
@@ -77,6 +79,7 @@ export const ColorPalette: React.FC<ColorPaletteProps> = ({
               <button
                 key={c.name}
                 type="button"
+                aria-pressed={color === c.value}
                 onClick={() => onSelectTextColor(c.value)}
                 title={c.name}
                 className="w-8 h-8 rounded-full border border-black/10 dark:border-white/10 flex items-center justify-center hover:scale-110 transition active:scale-95 shadow-sm"
@@ -92,16 +95,13 @@ export const ColorPalette: React.FC<ColorPaletteProps> = ({
           <div className="flex items-center gap-2 pt-2 border-t border-surface-subtle-light dark:border-surface-subtle-dark">
             <span className="text-xs text-ink-muted-light dark:text-ink-muted-dark">Custom:</span>
             <input
-              type="color"
+              type="color" aria-label="Custom text color"
               value={customColor}
-              onChange={(e) => {
-                setCustomColor(e.target.value);
-                onSelectTextColor(e.target.value);
-              }}
+              onChange={(e) => onSelectTextColor(e.target.value)}
               className="w-7 h-7 rounded-lg border-0 cursor-pointer bg-transparent"
             />
             <span className="text-xs font-mono text-ink-muted-light dark:text-ink-muted-dark uppercase">
-              {customColor}
+              {color || customColor}
             </span>
           </div>
         </div>
@@ -112,6 +112,7 @@ export const ColorPalette: React.FC<ColorPaletteProps> = ({
               <button
                 key={c.name}
                 type="button"
+                aria-pressed={(highlight || 'transparent') === c.value}
                 onClick={() => onSelectHighlightColor(c.value)}
                 title={c.name}
                 className={`h-8 rounded-xl border border-black/10 dark:border-white/10 flex items-center justify-center text-xs font-medium hover:scale-105 transition active:scale-95 shadow-sm ${

@@ -204,3 +204,25 @@ export async function compressImageFile(
     decoded?.close();
   }
 }
+
+// Convert while the source photo is available so synced notes work on non-Apple devices.
+export async function convertApplePhoto(file: File): Promise<File> {
+  let decoded: DecodedImage | undefined;
+  try {
+    decoded = await decodeImage(file);
+    const { width, height } = fitDimensions(decoded.width, decoded.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error();
+    decoded.draw(context, width, height);
+    const jpeg = await encodeCanvas(canvas, 'image/jpeg', 0.95);
+    if (!jpeg) throw new Error();
+    return new File([jpeg], replaceExtension(file.name, 'image/jpeg'), { type: 'image/jpeg' });
+  } catch {
+    throw new Error('This browser could not open the HEIC photo. Export it as JPEG and drop it again.');
+  } finally {
+    decoded?.close();
+  }
+}

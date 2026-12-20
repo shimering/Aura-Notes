@@ -408,6 +408,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     onEditingChange?.(null);
     host?.blur();
     host?.removeAttribute('contenteditable');
+    if (host) document.dispatchEvent(new Event('note-format-change'));
     const linked = linkifyText(box);
     if (linked) handleInput();
     if (!keepEmpty && !boxHasContent(box)) box.remove();

@@ -1506,3 +1506,30 @@ it.each(['row', 'column'])('shows a shared %s grip, point label, compact menu an
   expect(count()).toBe(4);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+it('drops an item-only photo at the scaled canvas coordinates with a missing MIME type', async () => {
+  const { canvas } = mountRangeTable();
+  Object.defineProperties(canvas, { offsetWidth: { value: 500 }, offsetHeight: { value: 400 } });
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(-100, -80, 1000, 800));
+  const dataTransfer = {
+    types: [], files: [], dropEffect: '',
+    items: [{ kind: 'file', getAsFile: () => new File(['photo'], 'Camera.JPG') }],
+  };
+  const send = (name: string) => {
+    const event = new MouseEvent(name, { bubbles: true, cancelable: true, clientX: 140, clientY: 240 });
+    Object.assign(event, { dataTransfer });
+    canvas.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  };
+  await act(async () => {
+    send('dragenter');
+    send('dragover');
+    expect(dataTransfer.dropEffect).toBe('copy');
+    send('drop');
+    await vi.waitFor(() => expect(container.querySelector('[data-note-editor] img')).toBeTruthy());
+  });
+  const image = container.querySelector<HTMLImageElement>('[data-note-editor] img')!;
+  expect(image.alt).toBe('Camera.JPG');
+  expect(image.style.left).toBe('120px');
+  expect(image.style.top).toBe('160px');
+});

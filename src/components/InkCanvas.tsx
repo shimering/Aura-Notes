@@ -38,6 +38,7 @@ import {
   boxPlacement, boxSelector, measureBox, measurePicture, offsetWithin, pageBoxPlacement,
   pointInTextLayer, snapObjectMove, transformBox, transformPicture,
 } from '../utils/pageObjects';
+import { acceptsImageDrag, droppedPictures } from '../utils/droppedPictures';
 import { clipboardTable } from '../utils/clipboardTable';
 import { TableTouchControls, tableTracks, type CountPreview } from './TableTouchControls';
 import { tableGrid, changeTableShape, resizeGroup, setTableCount, moveCells, moveDestination, selectionCorners, type GridPosition } from '../utils/noteTable';
@@ -2163,10 +2164,21 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     }
   };
 
-  const handlePictureDrop = (e: React.DragEvent) => {
+  const allowPictureDrop = (event: React.DragEvent) => {
+    if (!acceptsImageDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handlePictureDrop = async (e: React.DragEvent) => {
     e.preventDefault();
-    const files = Array.from(e.dataTransfer.files).filter((file) => file.type.startsWith('image/'));
-    if (files.length) void placePictures(files, getPagePoint(e.clientX, e.clientY));
+    const point = getPagePoint(e.clientX, e.clientY);
+    try {
+      const files = await droppedPictures(e.dataTransfer);
+      await placePictures(files, point, noteId);
+    } catch (error) {
+      if (selectionNoteId.current === noteId) setPictureError(error instanceof Error ? error.message : 'Could not add the pictures.');
+    }
   };
 
   const pointInEditor = (point: InsertionPosition): InsertionPosition => {
@@ -3913,11 +3925,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                     if (event.pointerType === 'mouse' && !transformDragRef.current) setHover(null);
                     if (activeTool !== 'select' && event.pointerType !== 'touch') handlePointerCancel(event);
                   }}
-                  onDragOver={(event) => {
-                    if (!event.dataTransfer.types.includes('Files')) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'copy';
-                  }}
+                  onDragEnter={allowPictureDrop}
+                  onDragOver={allowPictureDrop}
                   onDrop={(event) => void handlePictureDrop(event)}
                   className="note-paper relative"
                   data-layout={pageLayout}
