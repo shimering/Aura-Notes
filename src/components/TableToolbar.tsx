@@ -1,5 +1,6 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
+import { TableCellFormat } from './TableCellFormat';
 import { type cellRange, cellName, changeTableShape, setCellFormula, setTableDimension, tableDimensions } from '../utils/noteTable';
 
 interface TableToolbarProps {
@@ -42,8 +43,10 @@ export function TableToolbar({ cell, range, onSelectCells, onMergeChange, onChan
         onClick={() => onMergeChange(true)}>Merge cells</button>
       <button type="button" disabled={(cell.rowSpan === 1 && cell.colSpan === 1) || !!(range && range.cells.size > 1)}
         onClick={() => onMergeChange(false)}>Unmerge</button>
-      {range ? <span role="status">{range.error || (range.cells.size === 1
-        ? 'Tap the opposite corner or drag across cells.' : `${range.cells.size} cells selected`)}</span> : <>
+      {range && (range.error || range.cells.size === 1) &&
+        <span role="status">{range.error || 'Tap the opposite corner or drag across cells.'}</span>}
+      <TableCellFormat cell={cell} range={range} onSave={onSave} />
+      {!range && <>
         <button type="button" onClick={() => changeShape('row', 'add')}>Add row</button>
         <button type="button" onClick={() => changeShape('row', 'remove')} disabled={table.rows.length <= 1}>Remove row</button>
         <button type="button" onClick={() => changeShape('column', 'add')}>Add column</button>

@@ -1191,3 +1191,92 @@ it.each(['tap', 'drag', 'shift-click'])('selects a rectangle by %s, merges and u
   expect(save.mock.lastCall?.[0]).not.toContain('colspan');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+it.each(['iPad', 'Android tablet'])('double-taps a table on %s to edit the tapped cell from Draw', async device => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(device);
+  const editor = createRef<TextEditorRef>();
+  const note = { id: 'touch-table', title: '', content: '<div data-note-positioned="true" data-note-table="true"><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></div>',
+    inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  const save = vi.fn();
+  function Workspace() {
+    const [editable, setEditable] = useState(false);
+    return <InkCanvas noteId={note.id} isTablet pageLayout="canvas" defaultTool="pen" strokes={[]}
+      onChangeStrokes={onChangeStrokes} onChangeBackground={() => {}} onScribbleToText={() => {}}
+      onToolChange={tool => setEditable(tool === 'text')} textEditor={editor}
+      textLayer={<TextEditor ref={editor} note={note} editable={editable} onChangeContent={save} embedded />} />;
+  }
+  act(() => root.render(<Workspace />));
+  const box = container.querySelector<HTMLElement>('[data-note-table]')!;
+  Object.defineProperties(box, { offsetWidth: { value: 200 }, offsetHeight: { value: 50 } });
+  const cells = box.querySelectorAll('td');
+  cells.forEach((cell, i) => vi.spyOn(cell, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 100, 0, 100, 50)));
+  const canvas = container.querySelector('.ink-canvas')!;
+  const tap = (x: number) => {
+    pointer(canvas, 'pointerdown', x, 25, 'touch', 1);
+    pointer(canvas, 'pointerup', x, 25);
+  };
+  tap(95);
+  expect(box.querySelector('[contenteditable]')).toBeNull();
+  tap(105);
+  expect(box.querySelector('[contenteditable]')).toBeNull();
+  tap(105);
+  expect(document.activeElement).toBe(cells[1]);
+  expect(cells[1].getAttribute('contenteditable')).toBe('true');
+  expect(onChangeStrokes).not.toHaveBeenCalled();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});
+
+it('formats a selection including a merged cell and saves only the intended cells', async () => {
+  const editor = createRef<TextEditorRef>();
+  const save = vi.fn();
+  const note = { id: 'format-table', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  act(() => root.render(<InkCanvas noteId={note.id} isTablet strokes={[]} onChangeStrokes={onChangeStrokes}
+    onChangeBackground={() => {}} onScribbleToText={() => {}} textEditor={editor}
+    textLayer={<TextEditor ref={editor} note={note} onChangeContent={save} embedded />} />));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  const html = '<table><tr><td colspan="2"><p style="text-align:right">AB</p></td><td>X</td></tr><tr><td>C</td><td>D</td><td>Y</td></tr></table>';
+  Object.assign(paste, { clipboardData: { getData: (type: string) => type === 'text/html' ? html : '' } });
+  act(() => { document.body.dispatchEvent(paste); });
+  const table = container.querySelector<HTMLTableElement>('[data-note-table] table')!;
+  const click = (name: string) => act(() => Array.from(container.querySelectorAll('button')).find(b =>
+    b.textContent?.trim() === name || b.getAttribute('aria-label') === name)!.click());
+  const choose = (name: string, value: string) => {
+    const input = container.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
+    act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  click('Select cells');
+  const end = table.rows[1].cells[1];
+  pointer(end, 'pointerdown', 140, 44, 'touch', 1);
+  pointer(end, 'pointerup', 140, 44);
+  choose('Cell background color', '#ff0000');
+  click('Fill');
+  click('Align center');
+  choose('Vertical alignment', 'middle');
+  choose('Border placement', 'outside');
+  choose('Border color', '#0000ff');
+  choose('Border width', '3');
+  choose('Border style', 'dashed');
+  click('Apply borders');
+  const saved = new DOMParser().parseFromString(save.mock.lastCall![0], 'text/html').querySelector('table')!;
+  for (const cell of [saved.rows[0].cells[0], saved.rows[1].cells[0], saved.rows[1].cells[1]]) {
+    expect(cell.style.backgroundColor).toBe('rgb(255, 0, 0)');
+    expect(cell.style.textAlign).toBe('center');
+    expect(cell.style.verticalAlign).toBe('middle');
+  }
+  expect(saved.querySelector('p')?.style.textAlign).toBe('');
+  expect(saved.rows[0].cells[0].style.borderRightColor).toBe('rgb(0, 0, 255)');
+  expect(saved.rows[0].cells[0].style.borderBottomStyle).toBe('');
+  expect(saved.rows[1].cells[0].style.borderBottomStyle).toBe('dashed');
+  expect(saved.rows[1].cells[1].style.borderRightWidth).toBe('3px');
+  expect(saved.rows[0].cells[1].style.cssText).toBe('');
+  expect(saved.rows[1].cells[2].style.cssText).toBe('');
+  click('Clear fill');
+  choose('Border placement', 'none');
+  click('Apply borders');
+  expect(end.style.backgroundColor).toBe('');
+  expect(end.style.borderLeftWidth).toBe('0px');
+  expect(save.mock.lastCall?.[0]).toContain('border-left-width: 0px');
+  expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(3);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});

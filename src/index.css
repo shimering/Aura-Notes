@@ -686,6 +686,24 @@ canvas.ink-canvas {
   color: inherit;
   background: transparent;
 }
+.cell-format, .cell-align, .cell-format button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cell-format { padding-inline: 8px; border-inline: 1px solid rgb(100 116 139 / 35%); }
+.cell-align { margin-inline: 5px; }
+.table-toolbar .cell-format :is(select, button, input) { height: 32px; min-width: 32px; justify-content: center; }
+.table-toolbar .cell-format input[type="color"] { width: 34px; padding: 2px; cursor: pointer; }
+.cell-format select {
+  border: 1px solid rgb(100 116 139 / 45%);
+  border-radius: 4px;
+  padding-inline: 4px;
+  background: transparent;
+  color: inherit;
+}
+.dark .cell-format select { color-scheme: dark; }
+.cell-format button:is(:hover, :focus-visible) { background: rgb(139 92 246 / 16%); }
 .table-toolbar button[aria-pressed="true"] { background: #6d28d9; color: white; }
 .table-toolbar button:disabled { opacity: .4; }
 .table-toolbar input { width: 6.5rem; }

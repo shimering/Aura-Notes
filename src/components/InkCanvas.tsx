@@ -2590,14 +2590,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if (node && box.contains(node)) window.getSelection()?.collapse(node, pos?.offset ?? range?.startOffset ?? 0);
   };
 
-  const editAtTap = (box: HTMLElement, client: Point) => {
+  const editAtTap = (box: HTMLElement, client: Point, cell: HTMLTableCellElement | null = null) => {
     if (!getEditor()?.contains(box) || isPinchingRef.current) return;
     const before = box.getBoundingClientRect();
     flushSync(() => { setSelectedTextBox(null); });
-    editSelectedText(box, null);
+    editSelectedText(box, cell);
     // Switching ribbons can shift the paper. Preserve the tap relative to the box.
     const after = box.getBoundingClientRect();
-    placeCaret(box, { x: client.x + after.left - before.left, y: client.y + after.top - before.top });
+    placeCaret(cell ?? box, { x: client.x + after.left - before.left, y: client.y + after.top - before.top });
   };
 
   const registerTextTap = (box: HTMLElement | null, client: Point, pressedAt: number) => {
@@ -2650,27 +2650,33 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       return;
     }
     setSelectedTextBox(null);
-    if (hit || editingBox) lastTextTap.current = null;
-    if (hit && !editing) {
+    if (!hit?.cell || editingBox) lastTextTap.current = null;
+    if (hit && (!editing || hit.cell)) {
+      const pressedAt = performance.now();
+      const tapObject = () => {
+        const tap = hit.cell ? registerTextTap(hit.cell, client, pressedAt) : null;
+        if (tap === true && hit.box && hit.cell) {
+          editAtTap(hit.box, client, hit.cell);
+          return;
+        }
+        if (editing) textEditor?.current?.finishEditing();
+        setInsertionPoint(null);
+        selectObject(hit);
+        if (tap && tap !== true) lastTextTap.current = tap;
+      };
       if (isSelectedObject(hit)) {
-        beginObjectMove(e, hit);
+        if (hit.cell) beginTransform('move', null, e, { tap: tapObject });
+        else beginObjectMove(e, hit);
         return;
       }
-      // A tap selects the object immediately; holding also selects without lifting.
       clearTouchTap();
       e.preventDefault();
       touchTap.current = {
-        pointer: e.pointerId,
-        client,
-        run: () => {
-          setInsertionPoint(null);
-          selectObject(hit);
-        },
+        pointer: e.pointerId, client, run: tapObject,
         hold: window.setTimeout(() => {
           if (touchTap.current?.pointer !== e.pointerId) return;
           clearTouchTap();
-          setInsertionPoint(null);
-          selectObject(hit);
+          tapObject();
         }, OBJECT_SELECT_HOLD_MS),
       };
       return;
