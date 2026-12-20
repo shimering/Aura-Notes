@@ -143,3 +143,20 @@ it('trims merged edges and invalidates references to removed cells', () => {
   expect(merged.textContent).toBe('Keep');
   expect(setTableCount(table, 'row', 0, 32, () => true)).toBe(false);
 });
+
+it('inserts before the first column and updates formula references across a group deletion', () => {
+  const table = createNoteTable(2, 4);
+  const [a, b, c, d] = Array.from(table.rows[0].cells);
+  a.textContent = '4';
+  b.textContent = '2';
+  c.textContent = '3';
+  setCellFormula(table, d, '=A1+C1');
+  changeTableShape(table, a, 'column', 'add', { index: 0 });
+  expect(d.dataset.cellFormula).toBe('=B1+D1');
+  expect(d.textContent).toBe('7');
+  changeTableShape(table, b, 'column', 'remove', { index: 2, removeCount: 2 });
+  expect(table.rows[0].cells.length).toBe(3);
+  expect(table.rows[0].cells[2]).toBe(d);
+  expect(d.dataset.cellFormula).toBe('=B1+#REF!');
+  expect(d.textContent).toBe('#ERROR');
+});

@@ -336,6 +336,7 @@ export function setCellFormula(table: HTMLTableElement, cell: HTMLTableCellEleme
 /** Insert after the current cell, or remove its row/column. References follow surviving cells. */
 export function changeTableShape(
   table: HTMLTableElement, cell: HTMLTableCellElement, axis: 'row' | 'column', action: 'add' | 'remove',
+  edge?: { index: number; removeCount?: number },
 ): HTMLTableCellElement | null {
   const row = cell.parentElement as HTMLTableRowElement;
   const columns = ensureTableColumns(table);
@@ -343,25 +344,27 @@ export function changeTableShape(
   const grid = tableGrid(table);
   const colIndex = grid[rowIndex].indexOf(cell);
   const vertical = axis === 'row';
-  const index = (vertical ? rowIndex : colIndex) + (action === 'add' ? (vertical ? cell.rowSpan : cell.colSpan) : 0);
+  const index = edge?.index ?? ((vertical ? rowIndex : colIndex) + (action === 'add' ? (vertical ? cell.rowSpan : cell.colSpan) : 0));
+  const removeCount = edge?.removeCount ?? 1;
   const count = vertical ? table.rows.length : columns.children.length;
-  if (action === 'remove' && count <= 1) return cell;
+  if (index < 0 || index > count || removeCount < 1) return cell;
+  if (action === 'remove' && (count <= removeCount || index + removeCount > count)) return cell;
   if (action === 'add' && (grid.length + Number(vertical)) * (columns.children.length + Number(!vertical)) > 100000) return cell;
 
   if (vertical) {
     if (action === 'remove') {
-      table.deleteRow(index);
-      grid.splice(index, 1);
+      for (let i = 0; i < removeCount; i++) table.deleteRow(index);
+      grid.splice(index, removeCount);
     } else {
       table.insertRow(index);
       grid.splice(index, 0, Array.from(columns.children, (_, c) => {
-        const above = grid[index - 1][c];
+        const above = grid[index - 1]?.[c];
         return above && above === grid[index]?.[c] ? above : blankCell();
       }));
     }
   } else if (action === 'remove') {
-    columns.children[index]?.remove();
-    grid.forEach(line => line.splice(index, 1));
+    for (let i = 0; i < removeCount; i++) columns.children[index]?.remove();
+    grid.forEach(line => line.splice(index, removeCount));
   } else {
     columns.insertBefore(makeColumn(), columns.children[index] ?? null);
     grid.forEach(line => line.splice(index, 0, line[index] && line[index] === line[index - 1] ? line[index] : blankCell()));
@@ -374,8 +377,8 @@ export function changeTableShape(
       const c = columnIndex(column);
       const current = axis === 'row' ? r : c;
       if (current < index) return reference;
-      if (current === index && action === 'remove') return '#REF!';
-      const shift = action === 'add' ? 1 : -1;
+      if (current < index + removeCount && action === 'remove') return '#REF!';
+      const shift = action === 'add' ? 1 : -removeCount;
       return axis === 'row' ? column + (r + shift + 1) : columnName(c + shift) + (r + 1);
     });
   });

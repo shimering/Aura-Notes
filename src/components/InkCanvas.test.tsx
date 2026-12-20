@@ -1425,12 +1425,13 @@ it('drags across letters or numbers and resizes just those columns or rows toget
   expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(6);
   drag('Resize column C', 56, 0);
   expect(widths()).toEqual(['112px', '140px', '140px']);
-  drag('Resize column B', 60, 0, true);
+  drag('Resize column C', 60, 0, true);
   expect(widths()).toEqual(['112px', '140px', '140px']);
   drag('Select row 2', 0, -32);
-  drag('Resize row 1', 0, 20);
+  drag('Resize row 2', 0, 40);
   expect(heights()).toEqual(['52px', '52px', '']);
   expect(save.mock.lastCall?.[0]).toContain('height: 52px');
+  drag('Select row 3', 0, 0);
   drag('Resize row 3', 0, 10);
   expect(heights()).toEqual(['52px', '52px', '42px']);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -1469,4 +1470,39 @@ it('holds selected columns for actions, keeps data on denied cut and pastes a co
     if (previous) Object.defineProperty(navigator, 'clipboard', previous);
     else Reflect.deleteProperty(navigator, 'clipboard');
   }
+});
+
+it.each(['row', 'column'])('shows a shared %s grip, point label, compact menu and insertion panel', async axis => {
+  const { table, control, canvas, drag } = mountRangeTable();
+  const row = axis === 'row';
+  const name = row ? 'Row' : 'Column';
+  const header = row ? 'Select row 1' : 'Select column A';
+  drag(header, 0, 0);
+  const grip = container.querySelector('.axis-resize-grip')!;
+  pointer(grip, 'pointerdown', 0, 0, 'touch', 1);
+  pointer(canvas, 'pointermove', 32, 32, 'touch', 1);
+  expect(grip.textContent).toBe(row ? '48 pt' : '108 pt');
+  pointer(canvas, 'pointerup', 32, 32);
+  expect(grip.textContent).toBe('');
+  drag(header, 0, 0);
+  expect(control('Delete ' + name)).toBeTruthy();
+  expect(container.querySelector('.compact-actions')?.textContent).toContain('Select Cells');
+  act(() => control(name + ' actions').click());
+  expect(container.querySelectorAll('.axis-icons button')).toHaveLength(4);
+  expect(container.querySelectorAll('.axis-insert button')).toHaveLength(2);
+  const insert = (index: number) => act(() => container.querySelectorAll<HTMLButtonElement>('.axis-insert button')[index].click());
+  const count = () => row ? table.rows.length : table.rows[0].cells.length;
+  insert(0);
+  expect(count()).toBe(4);
+  expect(table.rows[0].cells[0].textContent).toBe('');
+  expect(table.rows[row ? 1 : 0].cells[row ? 0 : 1].textContent).toBe('1');
+  drag(row ? 'Select row 4' : 'Select column D', 0, 0);
+  act(() => control(name + ' actions').click());
+  insert(1);
+  expect(count()).toBe(5);
+  expect(table.rows[row ? 4 : 0].cells[row ? 0 : 4].textContent).toBe('');
+  act(() => control(name + ' actions').click());
+  act(() => control('Delete ' + name).click());
+  expect(count()).toBe(4);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });

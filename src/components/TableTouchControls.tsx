@@ -20,6 +20,10 @@ type Axis = 'row' | 'column';
 export type CountPreview = { axis: Axis; count: number; edge: number };
 
 interface Props {
+  axis: Axis | null;
+  points: number | null;
+  onResize: (event: PointerEvent, index: number, axis: Axis) => void;
+  onStep: (index: number, axis: Axis, delta: number) => void;
   preview: CountPreview | null;
   onCountDrag: (event: PointerEvent, axis: Axis) => void;
   onCountChange: (axis: Axis, count: number, size: number) => void;
@@ -27,13 +31,13 @@ interface Props {
   box: HTMLElement;
   placement: TextBlockLayout;
   zoom: number;
-  onSelect: (a: GridPosition, b: GridPosition, whole?: boolean) => void;
+  onSelect: (a: GridPosition, b: GridPosition, whole?: boolean, axis?: Axis) => void;
   onHeader: (event: PointerEvent, axis: Axis, index: number) => void;
   onMove: (event: PointerEvent) => void;
   onDrag: (event: PointerEvent, anchor: GridPosition) => void;
 }
 
-export function TableTouchControls({ selection, box, placement, zoom, onSelect, onHeader, onMove, onDrag, preview, onCountDrag, onCountChange }: Props) {
+export function TableTouchControls({ axis, points, onResize, onStep, selection, box, placement, zoom, onSelect, onHeader, onMove, onDrag, preview, onCountDrag, onCountChange }: Props) {
   const { table, top, bottom, left, right } = selection;
   const { x, y } = tableTracks(table, box);
   const cols = x.length - 1, rows = y.length - 1;
@@ -61,7 +65,7 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
           width: row ? x[cols] - x[0] : Math.abs(edge - end),
           height: row ? Math.abs(edge - end) : y[rows] - y[0] }} />}
       <button type="button" className="table-count-handle" data-axis={axis}
-        aria-label={label} title={label + ' — tap to add one or drag to change the count'}
+        aria-label={label} title={label + ' â€” tap to add one or drag to change the count'}
         style={{ left: row ? headerX + size / 2 : edge + 20 * unit,
           top: row ? edge + 20 * unit : headerY + size / 2, width: 36 * unit, height: 36 * unit }}
         onPointerDown={event => onCountDrag(event, axis)}
@@ -79,6 +83,26 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
       </button>
     </>;
   };
+  const resizeGrip = (kind: Axis) => {
+    const row = kind === 'row';
+    const index = (row ? bottom : right) - 1;
+    const label = row ? 'Resize row ' + (index + 1) : 'Resize column ' + columnName(index);
+    return <button type="button" className="axis-resize-grip" data-axis={kind} title={label} aria-label={label}
+      style={{ left: row ? headerX : x[right] - 16 * unit, top: row ? y[bottom] - 14 * unit : headerY,
+        width: row ? size : 16 * unit, height: row ? 14 * unit : size }}
+      onPointerDown={event => onResize(event, index, kind)}
+      onKeyDown={event => {
+        const direction = event.key === (row ? 'ArrowDown' : 'ArrowRight') ? 1
+          : event.key === (row ? 'ArrowUp' : 'ArrowLeft') ? -1 : 0;
+        if (!direction) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onStep(index, kind, direction * (event.shiftKey ? 10 : 1));
+      }}>
+      <Equal size={13 * unit} />
+      {points !== null && <span role="status" data-right={onRight}>{points} pt</span>}
+    </button>;
+  };
   const selectAll = () => onSelect({ row: 0, column: 0 }, { row: rows - 1, column: cols - 1 }, true);
   const dot = (name: string, cx: number, cy: number, anchor: GridPosition) => (
     <button className="cell-range-dot" type="button" aria-label={name} title="Drag to select cells"
@@ -91,17 +115,19 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
         fontSize: 12 * unit, '--grid-unit': unit + 'px' } as React.CSSProperties}>
       {x.slice(0, -1).map((pos, i) => (
         <button key={'c' + i} type="button" className="table-axis" aria-label={'Select column ' + columnName(i)}
+          data-selected={axis === 'column' && i >= left && i < right}
           data-active={i >= left && i < right} style={{ top: headerY, left: pos, width: x[i+1] - pos, height: size }}
           onPointerDown={event => onHeader(event, 'column', i)}
           onContextMenu={event => event.preventDefault()}
-          onClick={event => { if (event.detail === 0) onSelect({ row: 0, column: i }, { row: rows - 1, column: i }); }}>{columnName(i)}</button>
+          onClick={event => { if (event.detail === 0) onSelect({ row: 0, column: i }, { row: rows - 1, column: i }, false, 'column'); }}>{columnName(i)}</button>
       ))}
       {y.slice(0, -1).map((pos, i) => (
         <button key={'r' + i} type="button" className="table-axis" aria-label={'Select row ' + (i+1)}
+          data-selected={axis === 'row' && i >= top && i < bottom}
           data-active={i >= top && i < bottom} style={{ left: headerX, top: pos, height: y[i+1] - pos, width: size }}
           onPointerDown={event => onHeader(event, 'row', i)}
           onContextMenu={event => event.preventDefault()}
-          onClick={event => { if (event.detail === 0) onSelect({ row: i, column: 0 }, { row: i, column: cols - 1 }); }}>{i+1}</button>
+          onClick={event => { if (event.detail === 0) onSelect({ row: i, column: 0 }, { row: i, column: cols - 1 }, false, 'row'); }}>{i+1}</button>
       ))}
       <button type="button" className="table-move-grip" aria-label="Move table" title="Drag to move or tap to select the table"
         style={{ left: headerX + size / 2, top: headerY + size / 2, width: 38 * unit, height: 38 * unit }}
@@ -111,8 +137,11 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
       {countHandle('row')}
       {countHandle('column')}
       <div className="cell-selection-frame" style={{ left: x[left], top: y[top], width: x[right] - x[left], height: y[bottom] - y[top] }} />
-      {dot('Extend selection top right', x[right], y[top], { row: bottom - 1, column: left })}
-      {dot('Extend selection bottom left', x[left], y[bottom], { row: top, column: right - 1 })}
+      {axis && resizeGrip(axis)}
+      {dot('Extend selection top right', axis === 'row' ? (x[left] + x[right]) / 2 : x[right],
+        axis === 'column' ? (y[top] + y[bottom]) / 2 : y[top], { row: bottom - 1, column: left })}
+      {dot('Extend selection bottom left', axis === 'row' ? (x[left] + x[right]) / 2 : x[left],
+        axis === 'column' ? (y[top] + y[bottom]) / 2 : y[bottom], { row: top, column: right - 1 })}
     </div>
   );
 }
