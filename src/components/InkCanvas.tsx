@@ -49,6 +49,7 @@ import { useTabletTools } from './TabletTools';
 import { SPenQuickMenu } from './SPenQuickMenu';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { imageElementToFile, saveImageFile, shareImageFile } from '../utils/imageExport';
+import { extractMediaId, getMediaObjectUrl } from '../services/mediaService';
 import { NoteArrowLayer } from './NoteArrowLayer';
 import {
   ARROW_SNAP_DISTANCE,
@@ -326,6 +327,24 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     Math.max(canvasObjectEdges.x, inkBounds ? inkBounds.x + inkBounds.width : 0),
     Math.max(canvasObjectEdges.y, inkBounds ? inkBounds.y + inkBounds.height : 0),
   );
+  const [resolvedPdfImage, setResolvedPdfImage] = useState<string | undefined>(pdfImage);
+
+  useEffect(() => {
+    const mediaId = extractMediaId(pdfImage);
+    if (!mediaId) {
+      setResolvedPdfImage(pdfImage);
+      return;
+    }
+    let cancelled = false;
+    setResolvedPdfImage(pdfImage);
+    void getMediaObjectUrl(mediaId).then((objectUrl) => {
+      if (!cancelled && objectUrl) setResolvedPdfImage(objectUrl);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfImage]);
+
   const sheetWidth = isCanvas ? canvasSize.width : pageSize.width;
   /** Measured A4 height, including text that flows beyond the minimum. */
   const [pageHeight, setPageHeight] = useState<number>(pageSize.height);
@@ -3912,7 +3931,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                     ...(pageColor ? { '--page-color': pageColor } as React.CSSProperties : {})
                   }}
                 >
-                  {pdfImage && <img src={pdfImage} alt="" draggable={false} className="absolute top-0 left-0 w-full pointer-events-none"
+                  {resolvedPdfImage && <img src={resolvedPdfImage} alt="" draggable={false} className="absolute top-0 left-0 w-full pointer-events-none"
                     style={{height: pageSize.height, objectFit:'contain', zIndex:-20}} />}
                   <div ref={orderedInkRef} className="contents pointer-events-none" aria-hidden="true" />
                   <canvas

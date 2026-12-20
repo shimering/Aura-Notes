@@ -1,13 +1,19 @@
 import React, { forwardRef, useImperativeHandle, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { NotePage } from '../types/note';
 import { FormatToolbar } from './FormatToolbar';
-import { pdfData, sanitizeNoteHtml } from '../utils/noteHtml';
+import { sanitizeNoteHtml } from '../utils/noteHtml';
 import { endsWord, findNoteLinks, isNoteLink } from '../utils/noteLinks';
 import type { Point } from '../utils/inkSelection';
 import { boxSelector, offsetWithin, placePicture } from '../utils/pageObjects';
 import { clipboardTable } from '../utils/clipboardTable';
 import { pasteTableAt, createNoteTable, ensureTableColumns, recalculateTable, tableBoxSelector } from '../utils/noteTable';
 import { compressImageFile } from '../utils/imageCompression';
+import {
+  extractMediaId,
+  getMediaObjectUrl,
+  saveLocalMedia,
+  uploadMediaInBackground,
+} from '../services/mediaService';
 
 export type InsertionPosition = Point & { centered?: boolean };
 
@@ -31,15 +37,6 @@ const MAX_NOTE_MB = 40;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 const MAX_NOTE_BYTES = MAX_NOTE_MB * 1024 * 1024;
 const pictureType = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
-
-function readDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Could not read the selected file.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 interface TextEditorProps {
   note: NotePage;
@@ -330,6 +327,36 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (linkifyText(editor)) handleInput();
   }, [note.id, note.content]);
 
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    let cancelled = false;
+    const targets = editor.querySelectorAll<HTMLImageElement | HTMLAnchorElement>(
+      'img[src^="/api/media/"], a[href^="/api/media/"]'
+    );
+    for (const element of targets) {
+      const rawUrl = element.tagName === 'IMG'
+        ? element.getAttribute('src')
+        : element.getAttribute('href');
+      const mediaId = extractMediaId(rawUrl);
+      if (!mediaId) continue;
+      element.dataset.mediaId = mediaId;
+      void getMediaObjectUrl(mediaId).then((objectUrl) => {
+        if (cancelled || !objectUrl || !element.isConnected) return;
+        if (element.tagName === 'IMG') {
+          if ((element as HTMLImageElement).src !== objectUrl) {
+            (element as HTMLImageElement).src = objectUrl;
+          }
+        } else if ((element as HTMLAnchorElement).href !== objectUrl) {
+          (element as HTMLAnchorElement).href = objectUrl;
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [note.id, note.content]);
+
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
@@ -496,12 +523,12 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (preparedFiles.some(({ file }) => !file.size || file.size > MAX_FILE_BYTES)) {
       throw new Error(`Each picture must be between 1 byte and ${MAX_FILE_MB} MB.`);
     }
-    if (preparedFiles.reduce((bytes, { file }) => bytes + file.size, 0) * 4 / 3 > MAX_NOTE_BYTES) {
-      throw new Error(`These pictures would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
-    }
     const images = await Promise.all(preparedFiles.map(async ({ file, originalName }, index) => {
+      const saved = await saveLocalMedia(file);
+      uploadMediaInBackground(saved.id, file);
       const image = document.createElement('img');
-      image.src = await readDataUrl(file);
+      image.dataset.mediaId = saved.id;
+      image.src = saved.objectUrl;
       image.alt = originalName;
       const availableWidth = editor.clientWidth - (point.centered ? 0 : point.x);
       const width = Math.max(48, Math.min(280, availableWidth));
@@ -515,7 +542,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
       return image;
     }));
     if (editor !== editorRef.current || noteId !== latestNote.current.id) return [];
-    const content = sanitizeNoteHtml(editor.innerHTML) + images.map((image) => image.outerHTML).join('');
+    const content = sanitizeNoteHtml(editor.innerHTML + images.map((image) => image.outerHTML).join(''));
     if (exceedsNoteLimit(content)) {
       throw new Error(`These pictures would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }
@@ -549,6 +576,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
       cleanListMarkup(editor);
     }
     handleInput();
+    document.dispatchEvent(new Event('note-format-change'));
   };
 
   const insertMarkup = (editor: HTMLElement, range: Range, markup: string) => {
@@ -569,17 +597,22 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (!preparedFile.size || preparedFile.size > MAX_FILE_BYTES) {
       throw new Error(`Choose a PNG, JPEG, GIF, WebP, AVIF or BMP picture up to ${MAX_FILE_MB} MB.`);
     }
-    const data = await readDataUrl(preparedFile);
+    const saved = await saveLocalMedia(preparedFile);
+    uploadMediaInBackground(saved.id, preparedFile);
     const editor = editorRef.current;
     if (latestNote.current.id !== noteId || !editor?.contains(image)) return;
     const replacement = image.cloneNode() as HTMLImageElement;
-    replacement.src = data;
+    replacement.dataset.mediaId = saved.id;
+    replacement.src = saved.objectUrl;
     replacement.alt = originalName;
-    const content = Array.from(editor.children, (node) => node === image ? replacement.outerHTML : node.outerHTML).join('');
+    const content = sanitizeNoteHtml(
+      Array.from(editor.children, (node) => node === image ? replacement.outerHTML : node.outerHTML).join('')
+    );
     if (exceedsNoteLimit(content)) {
       throw new Error(`This picture would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }
-    image.src = data;
+    image.dataset.mediaId = saved.id;
+    image.src = saved.objectUrl;
     image.alt = originalName;
     handleInput();
   };
@@ -588,14 +621,17 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     const noteId = note.id;
     if (!file.size || file.size > MAX_FILE_BYTES) throw new Error(`Choose a file between 1 byte and ${MAX_FILE_MB} MB.`);
     if (!(await file.slice(0, 5).text()).startsWith('%PDF-')) throw new Error('The selected file is not a PDF.');
-    const data = await readDataUrl(file);
+    const pdfBlob = file.type === 'application/pdf' ? file : new Blob([file], { type: 'application/pdf' });
+    const saved = await saveLocalMedia(pdfBlob);
+    uploadMediaInBackground(saved.id, pdfBlob);
     if (!editorRef.current || latestNote.current.id !== noteId) return;
     const link = document.createElement('a');
-    link.href = data.replace(/^data:[^,]*,/, 'data:application/pdf;base64,');
+    link.dataset.mediaId = saved.id;
+    link.href = saved.objectUrl;
     link.download = file.name;
     link.textContent = file.name;
     const markup = `<p>${link.outerHTML}</p><p><br></p>`;
-    const content = sanitizeNoteHtml(editorRef.current.innerHTML) + markup;
+    const content = sanitizeNoteHtml(editorRef.current.innerHTML + markup);
     if (exceedsNoteLimit(content)) {
       throw new Error(`This file would take the note above the ${MAX_NOTE_MB} MB sync limit.`);
     }

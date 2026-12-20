@@ -2,6 +2,7 @@ import { createStore, get, set, set as setDefault, del, entries, clear, promisif
 import { Note, Stroke } from '../types/note';
 import { notePages } from '../utils/notePages';
 import { getDeletedNoteTombstones, recordDeletedNoteId } from './syncService';
+import { setMediaNamespace, __resetMediaForTests } from './mediaService';
 
 // Anonymous device storage. Signed-in visitors get their own namespace so an
 // account's notes never mix with the notes already on this device.
@@ -66,6 +67,7 @@ function hashString(value: string): string {
 export function setStorageNamespace(userId: string | null): void {
   const next = typeof userId === 'string' && userId.trim() ? userId.trim() : null;
   namespaceUserId = next;
+  setMediaNamespace(next);
 
   if (!next) {
     notesStore = createStore(ANON_NOTES_DB, 'notes');
@@ -406,6 +408,7 @@ export async function setActiveNoteId(id: string): Promise<void> {
  */
 export async function __resetStorageForTests(): Promise<void> {
   setStorageNamespace(null);
+  __resetMediaForTests();
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {

@@ -1,5 +1,6 @@
 import type { Note, NotePageData } from '../types/note';
 import { sanitizeNoteHtml } from './noteHtml';
+import { MEDIA_URL_PATTERN } from '../services/mediaService';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -44,7 +45,7 @@ function isArrow(value: unknown): boolean {
 function isPageData(value: Record<string, unknown>): value is Record<string, unknown> & NotePageData {
   return typeof value.content === 'string'
     && Array.isArray(value.inkStrokes) && value.inkStrokes.every(isStroke)
-    && (value.pdfImage === undefined || (typeof value.pdfImage === 'string' && /^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(value.pdfImage)))
+    && (value.pdfImage === undefined || (typeof value.pdfImage === 'string' && (/^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(value.pdfImage) || MEDIA_URL_PATTERN.test(value.pdfImage))))
     && (value.pdfText === undefined || typeof value.pdfText === 'string')
     && (value.bookmarked === undefined || typeof value.bookmarked === 'boolean')
     && (value.linkedNoteIds === undefined || (Array.isArray(value.linkedNoteIds) && value.linkedNoteIds.every(id => typeof id === 'string')))

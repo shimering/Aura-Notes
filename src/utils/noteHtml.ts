@@ -1,6 +1,7 @@
 import createDOMPurify from 'dompurify';
 import { pictureWraps } from './pageObjects';
 import { noteLinkHref } from './noteLinks';
+import { MEDIA_ID_PATTERN, MEDIA_URL_PATTERN, mediaUrlFor } from '../services/mediaService';
 
 const tags = [
   'p', 'div', 'br', 'hr', 'span', 'font', 'b', 'strong', 'i', 'em', 'u', 's',
@@ -55,10 +56,43 @@ export function sanitizeNoteHtml(html: string): string {
     purifier = createDOMPurify(window);
     purifier.addHook('uponSanitizeAttribute', (node, attribute) => {
       if (attribute.attrName === 'src') {
-        attribute.keepAttr = node.nodeName === 'IMG' && imageData.test(attribute.attrValue);
+        if (node.nodeName !== 'IMG') {
+          attribute.keepAttr = false;
+        } else if (imageData.test(attribute.attrValue) || MEDIA_URL_PATTERN.test(attribute.attrValue)) {
+          attribute.keepAttr = true;
+        } else if (attribute.attrValue.startsWith('blob:')) {
+          const mediaId = node.getAttribute('data-media-id') ?? '';
+          if (MEDIA_ID_PATTERN.test(mediaId)) {
+            attribute.attrValue = mediaUrlFor(mediaId);
+            attribute.keepAttr = true;
+          } else {
+            attribute.keepAttr = false;
+          }
+        } else {
+          attribute.keepAttr = false;
+        }
       } else if (attribute.attrName === 'href') {
-        attribute.keepAttr = node.nodeName === 'A' &&
-          (pdfData.test(attribute.attrValue) || noteLinkHref.test(attribute.attrValue));
+        if (node.nodeName !== 'A') {
+          attribute.keepAttr = false;
+        } else if (
+          pdfData.test(attribute.attrValue)
+          || noteLinkHref.test(attribute.attrValue)
+          || MEDIA_URL_PATTERN.test(attribute.attrValue)
+        ) {
+          attribute.keepAttr = true;
+        } else if (attribute.attrValue.startsWith('blob:')) {
+          const mediaId = node.getAttribute('data-media-id') ?? '';
+          if (MEDIA_ID_PATTERN.test(mediaId)) {
+            attribute.attrValue = mediaUrlFor(mediaId);
+            attribute.keepAttr = true;
+          } else {
+            attribute.keepAttr = false;
+          }
+        } else {
+          attribute.keepAttr = false;
+        }
+      } else if (attribute.attrName === 'data-media-id') {
+        attribute.keepAttr = ['IMG', 'A'].includes(node.nodeName) && MEDIA_ID_PATTERN.test(attribute.attrValue);
       } else if (attribute.attrName === 'align') {
         attribute.keepAttr = /^(left|right|center|justify)$/.test(attribute.attrValue);
       } else if (attribute.attrName === 'size') {
@@ -77,9 +111,15 @@ export function sanitizeNoteHtml(html: string): string {
         attribute.keepAttr = node.nodeName === 'DIV' && attribute.attrValue === 'true';
       } else if (attribute.attrName === 'data-note-id') {
         // Stable ids let arrows stay attached to the objects they connect.
+        const href = node.getAttribute('href') ?? '';
+        const isAttachmentLink = node.nodeName === 'A' && node.hasAttribute('download') && (
+          pdfData.test(href)
+          || MEDIA_URL_PATTERN.test(href)
+          || (href.startsWith('blob:') && MEDIA_ID_PATTERN.test(node.getAttribute('data-media-id') ?? ''))
+        );
         attribute.keepAttr = (node.nodeName === 'IMG'
           || (['P', 'DIV'].includes(node.nodeName) && node.getAttribute('data-note-positioned') === 'true')
-          || (node.nodeName === 'A' && node.hasAttribute('download') && pdfData.test(node.getAttribute('href') ?? '')))
+          || isAttachmentLink)
           && /^[A-Za-z0-9_-]{6,64}$/.test(attribute.attrValue);
       } else if (['colspan', 'rowspan'].includes(attribute.attrName)) {
         attribute.keepAttr = ['TD', 'TH'].includes(node.nodeName) && /^[1-9]\d{0,2}$/.test(attribute.attrValue);
@@ -113,7 +153,7 @@ export function sanitizeNoteHtml(html: string): string {
     ? purifier.sanitize(html, {
       ALLOWED_TAGS: tags,
       ALLOWED_ATTR: ['style', 'color', 'start', 'reversed', 'value', 'align', 'size', 'face',
-        'src', 'alt', 'href', 'download', 'data-picture-wrap', 'data-picture-layer', 'data-note-positioned', 'data-note-table',
+        'src', 'alt', 'href', 'download', 'data-media-id', 'data-picture-wrap', 'data-picture-layer', 'data-note-positioned', 'data-note-table',
         'data-note-id', 'data-cell-formula', 'data-merge-slot', 'colspan', 'rowspan'],
       ADD_DATA_URI_TAGS: ['a'],
       ALLOW_DATA_ATTR: false,

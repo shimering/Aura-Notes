@@ -2,6 +2,7 @@ import { Note } from '../types/note';
 import { applyAccountPull, getAllNotes, getStorageNamespace } from './storage';
 import { getDeletedNoteTombstones } from './syncService';
 import { parseNoteData } from '../utils/noteData';
+import { ensureNoteMediaUploaded } from './mediaService';
 
 /**
  * Account sync: one signed-in visitor's notes stored in Cloudflare.
@@ -121,6 +122,7 @@ export async function fetchAccountNote(id: string): Promise<Note | null> {
  * version (409), so the caller can pull on the next pass instead.
  */
 export async function pushAccountNote(note: Note): Promise<boolean> {
+  await ensureNoteMediaUploaded(note);
   const response = await requestNotes(`${NOTES_URL}/${encodeURIComponent(note.id)}`, {
     method: 'PUT',
     body: JSON.stringify(note)

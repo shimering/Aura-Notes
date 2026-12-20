@@ -13,13 +13,23 @@ interface D1DatabaseLike {
   exec?: (query: string) => Promise<unknown>;
 }
 
-interface R2ObjectBodyLike {
-  text: () => Promise<string>;
+interface R2ObjectMetaLike {
+  size?: number;
+  httpMetadata?: { contentType?: string };
 }
+
+interface R2ObjectBodyLike extends R2ObjectMetaLike {
+  text: () => Promise<string>;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
+  body?: ReadableStream<Uint8Array> | null;
+}
+
+type R2PutValue = string | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | Blob;
 
 interface R2BucketLike {
   get: (key: string) => Promise<R2ObjectBodyLike | null>;
-  put: (key: string, value: string, options?: { httpMetadata?: { contentType?: string } }) => Promise<unknown>;
+  head?: (key: string) => Promise<R2ObjectMetaLike | null>;
+  put: (key: string, value: R2PutValue, options?: { httpMetadata?: { contentType?: string } }) => Promise<unknown>;
   delete: (key: string) => Promise<void>;
 }
 
@@ -166,6 +176,22 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const NOTE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_NOTE_BYTES = 40 * 1024 * 1024;
 const MAX_NOTE_TAGS = 100;
+const MEDIA_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+const ALLOWED_MEDIA_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'application/pdf',
+]);
+const MEDIA_CACHE_HEADERS = {
+  'Cache-Control': 'private, max-age=31536000, immutable',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; sandbox",
+};
 
 interface NoteMetaRow {
   id: string;
@@ -182,6 +208,16 @@ interface NoteMetaRow {
 function noteObjectKey(userId: string, noteId: string): string {
   // Encode the user id so unusual characters cannot create stray key segments.
   return `users/${encodeURIComponent(userId)}/notes/${noteId}.json`;
+}
+
+function mediaObjectKey(userId: string, mediaId: string): string {
+  return `users/${encodeURIComponent(userId)}/media/${mediaId}`;
+}
+
+function normalizeMediaType(header: string | null): string | null {
+  if (!header) return null;
+  const mime = header.split(';')[0].trim().toLowerCase();
+  return ALLOWED_MEDIA_TYPES.has(mime) ? mime : null;
 }
 
 function parseTags(raw: unknown): string[] {
@@ -479,6 +515,86 @@ async function handleNotesApi(request: Request, env: Env, noteId?: string): Prom
   return deleteNote(user.id, db, bucket, noteId);
 }
 
+async function handleMediaApi(request: Request, env: Env, mediaId: string): Promise<Response> {
+  const account = await requireAccount(request, env);
+  if (account instanceof Response) return account;
+
+  if (!MEDIA_ID_PATTERN.test(mediaId)) {
+    return jsonResponse({ error: 'Invalid media id', code: 'invalid_media_id' }, 400, NO_STORE);
+  }
+
+  const { user, bucket } = account;
+  const method = request.method.toUpperCase();
+  const key = mediaObjectKey(user.id, mediaId);
+
+  if (method === 'HEAD') {
+    const meta = bucket.head ? await bucket.head(key) : await bucket.get(key);
+    if (!meta) return new Response(null, { status: 404, headers: NO_STORE });
+    const headers: Record<string, string> = {
+      ...MEDIA_CACHE_HEADERS,
+      'Content-Type': meta.httpMetadata?.contentType || 'application/octet-stream',
+    };
+    if (typeof meta.size === 'number') headers['Content-Length'] = String(meta.size);
+    return new Response(null, { status: 200, headers });
+  }
+
+  if (method === 'GET') {
+    const object = await bucket.get(key);
+    if (!object) {
+      return jsonResponse({ error: 'Media not found', code: 'not_found' }, 404, NO_STORE);
+    }
+    const headers: Record<string, string> = {
+      ...MEDIA_CACHE_HEADERS,
+      'Content-Type': object.httpMetadata?.contentType || 'application/octet-stream',
+    };
+    if (typeof object.size === 'number') headers['Content-Length'] = String(object.size);
+    const body = object.body ?? (object.arrayBuffer ? await object.arrayBuffer() : await object.text());
+    return new Response(body, { status: 200, headers });
+  }
+
+  if (method !== 'PUT' && method !== 'DELETE') {
+    return jsonResponse({ error: 'Method not allowed' }, 405, NO_STORE);
+  }
+
+  const expectedOrigin = requestOrigin(request);
+  if (!expectedOrigin || !isSameOriginRequest(request, expectedOrigin)) {
+    return jsonResponse({ error: 'Cross-origin request rejected', code: 'cross_origin' }, 403, NO_STORE);
+  }
+
+  if (method === 'DELETE') {
+    await bucket.delete(key);
+    return new Response(null, { status: 204, headers: NO_STORE });
+  }
+
+  const contentType = normalizeMediaType(request.headers.get('content-type'));
+  if (!contentType) {
+    return jsonResponse({ error: 'Unsupported media type', code: 'unsupported_media_type' }, 415, NO_STORE);
+  }
+
+  const declaredLength = Number(request.headers.get('content-length') || 0);
+  if (declaredLength > MAX_MEDIA_BYTES) {
+    return jsonResponse({ error: 'Media file exceeds the 50 MB size limit', code: 'media_too_large' }, 413, NO_STORE);
+  }
+
+  // Stream directly to R2 when Content-Length is known and valid so large
+  // binary uploads do not buffer in Worker memory.
+  if (request.body && Number.isFinite(declaredLength) && declaredLength > 0) {
+    await bucket.put(key, request.body, { httpMetadata: { contentType } });
+    return jsonResponse({ id: mediaId, contentType, sizeBytes: declaredLength }, 200, NO_STORE);
+  }
+
+  const buffer = await request.arrayBuffer();
+  if (!buffer.byteLength) {
+    return jsonResponse({ error: 'Media body is empty', code: 'empty_media' }, 400, NO_STORE);
+  }
+  if (buffer.byteLength > MAX_MEDIA_BYTES) {
+    return jsonResponse({ error: 'Media file exceeds the 50 MB size limit', code: 'media_too_large' }, 413, NO_STORE);
+  }
+
+  await bucket.put(key, buffer, { httpMetadata: { contentType } });
+  return jsonResponse({ id: mediaId, contentType, sizeBytes: buffer.byteLength }, 200, NO_STORE);
+}
+
 /**
  * Reports whether sign-in is configured and which providers are enabled. The
  * client hides the account panel when auth routes are absent entirely.
@@ -605,6 +721,18 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     // Push channel for account sync: answers when this user's notes change.
     if (url.pathname === '/api/notes/watch') {
       return handleNotesWatch(request, env);
+    }
+
+    // Per-user binary media storage: /api/media/:id
+    const mediaMatch = url.pathname.match(/^\/api\/media\/([^/]+)\/?$/);
+    if (mediaMatch) {
+      let mediaId: string;
+      try {
+        mediaId = decodeURIComponent(mediaMatch[1]);
+      } catch {
+        return jsonResponse({ error: 'Invalid media id', code: 'invalid_media_id' }, 400, NO_STORE);
+      }
+      return handleMediaApi(request, env, mediaId);
     }
 
     // Per-user note storage: /api/notes and /api/notes/:id

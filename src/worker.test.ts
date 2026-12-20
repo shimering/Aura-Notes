@@ -132,18 +132,51 @@ function makeDb() {
 }
 
 function makeBucket() {
-  const objects = new Map<string, string>();
+  const objects = new Map<string, Uint8Array | string>();
+  const meta = new Map<string, { contentType?: string }>();
   return {
     objects,
-    async get(key: string) {
-      const value = objects.get(key);
-      return value === undefined ? null : { text: async () => value };
+    async head(key: string) {
+      const data = objects.get(key);
+      if (data === undefined) return null;
+      const size = typeof data === 'string' ? new TextEncoder().encode(data).byteLength : data.byteLength;
+      const contentType = meta.get(key)?.contentType;
+      return { size, httpMetadata: contentType ? { contentType } : undefined };
     },
-    async put(key: string, value: string) {
-      objects.set(key, value);
+    async get(key: string) {
+      const data = objects.get(key);
+      if (data === undefined) return null;
+      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+      const contentType = meta.get(key)?.contentType;
+      return {
+        size: bytes.byteLength,
+        httpMetadata: contentType ? { contentType } : undefined,
+        text: async () => (typeof data === 'string' ? data : new TextDecoder().decode(data)),
+        arrayBuffer: async () => bytes.slice().buffer,
+      };
+    },
+    async put(key: string, value: string | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | Blob, options?: { httpMetadata?: { contentType?: string } }) {
+      let data: Uint8Array | string;
+      if (typeof value === 'string') {
+        data = value;
+      } else if (value instanceof ArrayBuffer) {
+        data = new Uint8Array(value);
+      } else if (ArrayBuffer.isView(value)) {
+        data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      } else if (value instanceof Blob) {
+        data = new Uint8Array(await value.arrayBuffer());
+      } else {
+        const buf = await new Response(value).arrayBuffer();
+        data = new Uint8Array(buf);
+      }
+      objects.set(key, data);
+      if (options?.httpMetadata?.contentType) {
+        meta.set(key, { contentType: options.httpMetadata.contentType });
+      }
     },
     async delete(key: string) {
       objects.delete(key);
+      meta.delete(key);
     },
   };
 }
@@ -264,7 +297,7 @@ describe('account notes API', () => {
     expect([...db.rows.values()].map((row) => [row.userSub, row.id])).toEqual([
       ['current-account', 'note-1'],
     ]);
-    expect(JSON.parse(bucket.objects.get('users/current-account/notes/note-1.json')!)).toMatchObject({
+    expect(JSON.parse(String(bucket.objects.get('users/current-account/notes/note-1.json')))).toMatchObject({
       title: 'Ink study',
     });
   });
@@ -450,5 +483,73 @@ describe('push channel', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ changed: false, version: 0 });
+  });
+});
+
+describe('binary media api', () => {
+  const MEDIA_ID = '9f86d081884c7d659a2feaa0c55ad015';
+
+  it('stores and streams binary images per user with immutable private caching', async () => {
+    const db = makeDb();
+    const bucket = makeBucket();
+    const env = makeEnv({ DB: db, NOTES_BUCKET: bucket });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+
+    const put = await worker.fetch(
+      request(`/api/media/${MEDIA_ID}`, {
+        method: 'PUT',
+        headers: {
+          Origin: ORIGIN,
+          'Content-Type': 'image/png',
+          'Content-Length': String(bytes.byteLength),
+        },
+        body: bytes,
+      }),
+      env
+    );
+
+    expect(put.status).toBe(200);
+    expect(bucket.objects.has(`users/current-account/media/${MEDIA_ID}`)).toBe(true);
+
+    const head = await worker.fetch(request(`/api/media/${MEDIA_ID}`, { method: 'HEAD' }), env);
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-type')).toBe('image/png');
+
+    const get = await worker.fetch(request(`/api/media/${MEDIA_ID}`), env);
+    expect(get.status).toBe(200);
+    expect(get.headers.get('content-type')).toBe('image/png');
+    expect(get.headers.get('cache-control')).toContain('immutable');
+    expect(get.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(new Uint8Array(await get.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('rejects unsupported media types, cross-origin writes, and unauthenticated requests', async () => {
+    const db = makeDb();
+    const bucket = makeBucket();
+    const env = makeEnv({ DB: db, NOTES_BUCKET: bucket });
+
+    const svgRes = await worker.fetch(
+      request(`/api/media/${MEDIA_ID}`, {
+        method: 'PUT',
+        headers: { Origin: ORIGIN, 'Content-Type': 'image/svg+xml' },
+        body: '<svg></svg>',
+      }),
+      env
+    );
+    expect(svgRes.status).toBe(415);
+
+    const crossOriginRes = await worker.fetch(
+      request(`/api/media/${MEDIA_ID}`, {
+        method: 'PUT',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'image/png' },
+        body: new Uint8Array([1, 2, 3]),
+      }),
+      env
+    );
+    expect(crossOriginRes.status).toBe(403);
+
+    authState.user = null;
+    const unauthRes = await worker.fetch(request(`/api/media/${MEDIA_ID}`), env);
+    expect(unauthRes.status).toBe(401);
   });
 });

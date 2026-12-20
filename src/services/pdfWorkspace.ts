@@ -1,6 +1,14 @@
 import type { NotePage } from '../types/note';
 import { getPageSize } from '../utils/pageLayout';
+import { saveLocalMedia, uploadMediaInBackground } from './mediaService';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+async function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  if (typeof canvas.toBlob !== 'function') return null;
+  return new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
+  });
+}
 
 export function pageRange(input: string, total: number) {
   const selected = new Set<number>();
@@ -34,9 +42,18 @@ export async function importPdf(file: File, range: string, available: number, re
       canvas.height = Math.ceil(viewport.height);
       await page.render({canvas,viewport}).promise;
       const text = await page.getTextContent();
+      const blob = await canvasToJpegBlob(canvas, 0.9);
+      let pdfImage: string;
+      if (blob && blob.size > 0) {
+        const saved = await saveLocalMedia(blob);
+        uploadMediaInBackground(saved.id, blob);
+        pdfImage = saved.url;
+      } else {
+        pdfImage = canvas.toDataURL('image/jpeg', 0.9);
+      }
       const item: NotePage = {
         id: crypto.randomUUID(), pageLayout, pageColor:'#ffffff', inkBackground:'none', content:'', inkStrokes:[],
-        pdfImage:canvas.toDataURL('image/jpeg',.9),
+        pdfImage,
         pdfText:text.items.map(t=>'str' in t ? t.str : '').join(' ').trim()
       };
       available -= new Blob([JSON.stringify(item)]).size;
