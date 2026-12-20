@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
-import { mergeCells, unmergeCell, changeTableShape, createNoteTable, recalculateTable, setCellFormula, setTableDimension } from './noteTable';
+import { tableGrid, selectionCorners, cellRange, moveCells, mergeCells, unmergeCell, changeTableShape, createNoteTable, recalculateTable, setCellFormula, setTableDimension } from './noteTable';
 import { sanitizeNoteHtml } from './noteHtml';
 
 it('recalculates cell dependencies after values change and keeps formulas saved', () => {
@@ -85,4 +85,44 @@ it('restores individual values after expanding a previously merged region', () =
   expect(all.textContent).toBe('0123');
   unmergeCell(all);
   expect(Array.from(table.querySelectorAll('td'), cell => cell.textContent)).toEqual(['0', '1', '2', '3']);
+});
+
+it('expands touch selection to whole merged cells and moves them with their styles', () => {
+  const table = createNoteTable(4, 4);
+  const first = table.rows[0].cells[0];
+  first.innerHTML = '<b>Budget</b>';
+  first.style.color = 'red';
+  mergeCells(first, table.rows[1].cells[1]);
+  const grid = tableGrid(table);
+  const corners = selectionCorners(grid, {row: 1, column: 1}, {row: 1, column: 2})!;
+  expect(corners.start).toBe(first);
+  const source = cellRange(corners.start, corners.end)!;
+  expect(source.label).toBe('A1:C2');
+  expect(moveCells(source, 2, 1)).toBe(true);
+  const after = tableGrid(table);
+  expect(after[2][1]).toBe(first);
+  expect(after[3][2]).toBe(first);
+  expect(first.style.color).toBe('red');
+  expect(first.querySelector('b')?.textContent).toBe('Budget');
+  expect(after[0][0].textContent).toBe('');
+});
+
+it('supports overlapping moves, tracks formulas and refuses to overwrite occupied cells by default', () => {
+  const table = createNoteTable(2, 4);
+  const [a,b,c,d] = Array.from(table.rows[0].cells);
+  a.textContent = '5';
+  b.textContent = '7';
+  d.textContent = 'keep';
+  const total = table.rows[1].cells[0];
+  setCellFormula(table, total, '=A1+B1');
+  const source = cellRange(a,b)!;
+  expect(moveCells(source, 0, 2)).toBe(false);
+  expect(moveCells(source, -1, 0)).toBe(false);
+  expect(moveCells(source, 0, 1)).toBe(true);
+  expect(table.rows[0].cells[1]).toBe(a);
+  expect(table.rows[0].cells[2]).toBe(b);
+  expect(table.contains(c)).toBe(false);
+  expect(total.dataset.cellFormula).toBe('=B1+C1');
+  expect(total.textContent).toBe('12');
+  expect(d.textContent).toBe('keep');
 });

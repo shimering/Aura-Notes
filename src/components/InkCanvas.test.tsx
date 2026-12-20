@@ -1280,3 +1280,38 @@ it('formats a selection including a merged cell and saves only the intended cell
   expect(table.querySelectorAll('[data-range-cell]')).toHaveLength(3);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+it('uses table headers, blue dots and a separate move grip on touch screens', async () => {
+  const editor = createRef<TextEditorRef>();
+  const save = vi.fn();
+  const note = { id: 'touch-grips', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  act(() => root.render(<InkCanvas noteId={note.id} isTablet pageLayout="canvas" strokes={[]} onChangeStrokes={onChangeStrokes}
+    onChangeBackground={() => {}} onScribbleToText={() => {}} textEditor={editor}
+    textLayer={<TextEditor ref={editor} note={note} onChangeContent={save} embedded />} />));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: (type: string) => type === 'text/plain' ? '1\t2\t3\n4\t5\t6' : '' } });
+  act(() => { document.body.dispatchEvent(paste); });
+  const box = container.querySelector<HTMLElement>('[data-note-table]')!;
+  Object.defineProperties(box, { offsetWidth: { value: 336 }, offsetHeight: { value: 64 } });
+  const control = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+  const selected = () => Array.from(box.querySelectorAll('[data-range-cell]'), cell => cell.textContent);
+  const canvas = container.querySelector('.ink-canvas')!;
+  pointer(control('Extend selection top right'), 'pointerdown', 112, 0, 'touch', 1);
+  pointer(canvas, 'pointermove', 170, 48, 'touch', 1);
+  pointer(canvas, 'pointerup', 170, 48);
+  expect(selected()).toEqual(['1','2','4','5']);
+  act(() => control('Select column C').click());
+  expect(selected()).toEqual(['3','6']);
+  act(() => control('Select row 2').click());
+  expect(selected()).toEqual(['4','5','6']);
+  pointer(control('Move table'), 'pointerdown', 10, 10, 'touch', 1);
+  pointer(canvas, 'pointerup', 10, 10);
+  expect(selected()).toHaveLength(6);
+  pointer(control('Move table'), 'pointerdown', 10, 10, 'touch', 1);
+  pointer(canvas, 'pointermove', 60, 40, 'touch', 1);
+  pointer(canvas, 'pointerup', 60, 40);
+  expect(box.style.left).toBe('50px');
+  expect(box.style.top).toBe('30px');
+  expect(save.mock.lastCall?.[0]).not.toContain('data-range-cell');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});

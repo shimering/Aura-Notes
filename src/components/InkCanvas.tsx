@@ -39,6 +39,8 @@ import {
   pointInTextLayer, snapObjectMove, transformBox, transformPicture,
 } from '../utils/pageObjects';
 import { clipboardTable } from '../utils/clipboardTable';
+import { TableTouchControls, tableTracks } from './TableTouchControls';
+import { moveCells, moveDestination, selectionCorners, type GridPosition } from '../utils/noteTable';
 import { cellRange, mergeCells, unmergeCell, dimensionSize, dimensionTarget, pasteTableAt, setTableDimension, tableBoxSelector } from '../utils/noteTable';
 import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
@@ -408,7 +410,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const canvasPointerType = useRef('');
   const selectedBoxesRef = useRef<HTMLElement[]>([]);
   const [tableCell, setTableCell] = useState<HTMLTableCellElement | null>(null);
+  const [wholeTable, setWholeTable] = useState(false);
   const [cellEnd, setCellEnd] = useState<HTMLTableCellElement | null>(null);
+  // Explicit Select cells keeps the first corner pinned. A direct handle
+  // selection collapses normally on the next tap.
+  const extendCells = useRef(false);
   const cellDrag = useRef<{ pointer: number; start: HTMLTableCellElement; moved: boolean } | null>(null);
   const [editActions, setEditActions] = useState(false);
   const [marquee, setMarquee] = useState<MarqueeGeometry | null>(null);
@@ -559,6 +565,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     setSelectedIds(ids);
     setSelectedBoxes(boxes);
     setEditActions(false);
+    extendCells.current = false;
+    setWholeTable(false);
     setTableCell(null);
     setCellEnd(null);
     cellDrag.current = null;
@@ -707,8 +715,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
 
   const range = useMemo(() => tableCell && cellEnd ? cellRange(tableCell, cellEnd) : null,
     [tableCell, cellEnd, objectSizeVersion]);
+  const activeCells = useMemo(() => range ?? (tableCell && cellRange(tableCell, tableCell)),
+    [range, tableCell, objectSizeVersion]);
   useLayoutEffect(() => {
     if (!range) {
+      extendCells.current = false;
       if (cellEnd) setCellEnd(null);
       return;
     }
@@ -1962,7 +1973,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     const pointerId = e.pointerId;
     // Keep the pointer captured as the controls follow the box.
     const textControl = !!e.currentTarget.closest('[data-ink-ui="text-tools"]');
-    const movingText = kind === 'move' && textControl;
+    const movingText = kind === 'move' && (textControl || e.currentTarget.matches('.table-move-grip'));
     const dragGrip = resizeBox || textControl ? e.currentTarget : null;
     if (dragGrip) {
       try { dragGrip.setPointerCapture(pointerId); } catch { /* Window listeners still track the drag. */ }
@@ -2358,6 +2369,11 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     setInsertionPoint(null);
     const selected = hit && isSelectedObject(hit);
     const mouse = e.pointerType === 'mouse';
+    if (mouse && hit?.cell && selected && selectedBoxesRef.current.length === 1) {
+      e.preventDefault();
+      selectObject(hit);
+      return;
+    }
     if (hit && !selected && mouse) setHover(hit);
     // A finger selects with a one-second press (see handleTouchDown); pressing
     // or dragging never changes the selection on its own.
@@ -2664,9 +2680,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         selectObject(hit);
         if (tap && tap !== true) lastTextTap.current = tap;
       };
-      if (isSelectedObject(hit)) {
-        if (hit.cell) beginTransform('move', null, e, { tap: tapObject });
-        else beginObjectMove(e, hit);
+      if (isSelectedObject(hit) && !hit.cell) {
+        beginObjectMove(e, hit);
         return;
       }
       clearTouchTap();
@@ -2676,8 +2691,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         hold: window.setTimeout(() => {
           if (touchTap.current?.pointer !== e.pointerId) return;
           clearTouchTap();
-          tapObject();
-        }, OBJECT_SELECT_HOLD_MS),
+          if (hit.cell && activeCells?.cells.has(hit.cell)) {
+            beginCellGesture(e.pointerId, client);
+          } else tapObject();
+        }, hit.cell ? 450 : OBJECT_SELECT_HOLD_MS),
       };
       return;
     }
@@ -2739,9 +2756,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     if (pen && !spenTipDownRef.current) return;
     const target = e.target as Element;
     if (isInkUiTarget(target)) return;
-    if (tableCell && (range || e.shiftKey) && e.isPrimary && e.button === 0) {
+    if (tableCell && ((range && extendCells.current) || e.shiftKey) && e.isPrimary && e.button === 0) {
       const cell = rangeTarget(e);
-      if (cell) {
+      if (cell && !(range && range.cells.size > 1 && range.cells.has(cell) && e.pointerType === 'touch')) {
         e.preventDefault();
         clearTouchTap();
         textEditor?.current?.finishEditing();
@@ -2750,7 +2767,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         e.currentTarget.setPointerCapture?.(e.pointerId);
         return;
       }
-      setCellEnd(null);
+      if (!cell) setCellEnd(null);
     }
     if (!pen && !arrowModeRef.current && target.closest('a[href]')) return;
 
@@ -3212,6 +3229,90 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     setObjectSizeVersion((version) => version + 1);
   };
 
+  const selectGrid = (a: GridPosition, b: GridPosition, whole = false) => {
+    if (!activeCells) return;
+    const corners = selectionCorners(activeCells.grid, a, b);
+    if (!corners?.start || !corners.end) return;
+    textEditor?.current?.finishEditing();
+    lastTextTap.current = null;
+    extendCells.current = false;
+    setWholeTable(whole);
+    setTableCell(corners.start);
+    setCellEnd(corners.start === corners.end ? null : corners.end);
+  };
+
+  // Dragging a blue dot extends a selection. Holding cells lifts them for a
+  // move. Both operate in table coordinates even after scaling or rotating.
+  const beginCellGesture = (pointer: number, start: Point, anchor?: GridPosition) => {
+    if (!activeCells || !tableBox || !tablePlacement || transformDragRef.current || isPinchingRef.current) return;
+    const source = activeCells;
+    const { x, y } = tableTracks(source.table, tableBox);
+    const locate = (client: Point) => {
+      const local = pointInTextLayer(getPagePoint(client.x, client.y), tablePlacement);
+      const index = (edges: number[], value: number) => {
+        const i = edges.findIndex(edge => edge > value);
+        return i < 0 ? edges.length - 2 : Math.max(0, i - 1);
+      };
+      return { row: index(y, local.y), column: index(x, local.x),
+        inside: local.x >= x[0] && local.x < x[x.length-1] && local.y >= y[0] && local.y < y[y.length-1] };
+    };
+    const origin = locate(start);
+    clearTouchTap();
+    textEditor?.current?.finishEditing();
+    lastTextTap.current = null;
+    transformDragRef.current = true;
+    let preview: ReturnType<typeof moveDestination> = null;
+    let dy = 0, dx = 0;
+    let last: GridPosition | undefined;
+    const clearPreview = () => preview?.targets.forEach(cell => { delete cell.dataset.cellDrop; });
+    if (!anchor) source.cells.forEach((_, cell) => { cell.dataset.cellLifted = 'true'; });
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      event.preventDefault();
+      const pos = locate({ x: event.clientX, y: event.clientY });
+      if (anchor) {
+        if (last?.row !== pos.row || last.column !== pos.column) selectGrid(anchor, pos);
+        last = pos;
+        return;
+      }
+      clearPreview();
+      dy = pos.row - origin.row;
+      dx = pos.column - origin.column;
+      preview = pos.inside && (dx || dy) ? moveDestination(source, dy, dx) : null;
+      preview?.targets.forEach(cell => { cell.dataset.cellDrop = preview?.occupied ? 'occupied' : 'empty'; });
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', abort);
+      transformDragRef.current = false;
+      transformCleanupRef.current = null;
+      clearPreview();
+      source.cells.forEach((_, cell) => { delete cell.dataset.cellLifted; });
+      if (!commit || !getEditor()?.contains(source.table)) return;
+      if (anchor || !preview) return;
+      if (preview.occupied && !window.confirm('Replace the contents of the destination cells?')) return;
+      if (moveCells(source, dy, dx, true)) {
+        selectGrid({ row: source.top + dy, column: source.left + dx },
+          { row: source.bottom - 1 + dy, column: source.right - 1 + dx });
+        saveObjects();
+      }
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      if (!anchor) move(event);
+      finish(true);
+    };
+    const cancel = (event: PointerEvent) => { if (event.pointerId === pointer) finish(false); };
+    const abort = () => finish(false);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', abort);
+    transformCleanupRef.current = abort;
+  };
+
   const beginTableResize = (
     event: React.PointerEvent, index: number, axis: TableResizeAxis,
   ) => {
@@ -3284,6 +3385,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     <TableToolbar cell={tableCell} range={range}
       onSelectCells={() => {
         textEditor?.current?.finishEditing();
+        setWholeTable(false);
+        extendCells.current = !range;
         setCellEnd(range ? null : tableCell);
       }}
       onMergeChange={(merge) => {
@@ -3291,6 +3394,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
         const result = merge && cellEnd ? mergeCells(tableCell, cellEnd) : unmergeCell(tableCell);
         if (!result) return;
         setCellEnd(null);
+        setWholeTable(false);
         setTableCell(result);
         saveObjects();
       }}
@@ -3674,8 +3778,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                       onStartRotate={(event) => beginTransform('rotate', null, event, undefined, { ...hoveredObject, bounds: hoverBounds })}
                     />
                   )}
-                  {selectionBounds && (
+                  {selectionBounds && (wholeTable || !tableCell || selectedBoxes.length !== 1 ||
+                    selectedPictures.length > 0 || selectedIds.length > 0) && (
                     <SelectionOverlay
+                      zoom={zoom}
                       bounds={selectionBounds}
                       transform={transformingHover.current ? null : liveTransform}
                       count={selectedDrawings.size}
@@ -3741,6 +3847,30 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                           key: tableBox, ids: [], box: tableBox, bounds: tableBounds,
                         });
                       }}><MoveDiagonal2 /></button>
+                  )}
+                  {activeCells && tableBox && tablePlacement && tableBounds && !liveTransform &&
+                    !selectedIds.length && !selectedPictures.length && selectedBoxes.length <= 1 && (
+                    <TableTouchControls selection={activeCells} box={tableBox} placement={tablePlacement} zoom={zoom}
+                      onSelect={selectGrid}
+                      onDrag={(event, anchor) => {
+                        if (!event.isPrimary || event.button !== 0) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        beginCellGesture(event.pointerId, { x: event.clientX, y: event.clientY }, anchor);
+                      }}
+                      onMove={event => {
+                        if (!event.isPrimary || event.button !== 0 || isPinchingRef.current) return;
+                        clearTouchTap();
+                        textEditor?.current?.finishEditing();
+                        setSelection([], [tableBox]);
+                        setTableCell(tableCell);
+                        setWholeTable(true);
+                        beginTransform('move', null, event, { tap: () => {
+                          selectGrid({ row: 0, column: 0 }, { row: activeCells.grid.length - 1,
+                            column: Math.max(...activeCells.grid.map(line => line.length)) - 1 }, true);
+                        } }, { key: tableBox, ids: [], box: tableBox, bounds: tableBounds });
+                      }}
+                    />
                   )}
                   {selectedTable && tableBox && tablePlacement && !liveTransform && (
                     <TableResizeHandles table={selectedTable} box={tableBox} placement={tablePlacement} zoom={zoom}

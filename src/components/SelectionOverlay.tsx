@@ -13,6 +13,7 @@ interface SelectionOverlayProps {
   count: number;
   boxCount?: number;
   tableSelected?: boolean;
+  zoom?: number;
   pictureCount?: number;
   onEditText?: () => void;
   onStartResize?: (corner: ResizeCorner, e: React.PointerEvent) => void;
@@ -77,6 +78,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
   count,
   boxCount = 0,
   tableSelected = false,
+  zoom = 1,
   pictureCount = 0,
   onEditText,
   onStartResize,
@@ -125,6 +127,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
       <button
         type="button"
         onPointerDown={onStartRotate}
+        style={tableSelected ? { top: -72 / zoom, scale: 1 / zoom, transformOrigin: 'top left' } : undefined}
         title="Rotate selection"
         aria-label="Rotate selection"
         tabIndex={-1}
@@ -132,7 +135,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
       >
         <RotateCw className="w-4 h-4" />
       </button>
-      <div className="absolute left-1/2 -top-5 h-3 w-px -translate-x-1/2 bg-violet-500/70 pointer-events-none" />
+      {!tableSelected && <div className="absolute left-1/2 -top-5 h-3 w-px -translate-x-1/2 bg-violet-500/70 pointer-events-none" />}
 
       {/* Corner resize handles. Kept large enough to grab with a finger. */}
       {onStartResize && CORNERS.map((item) => (

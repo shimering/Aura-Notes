@@ -1,0 +1,71 @@
+import type { PointerEvent } from 'react';
+import { Move } from 'lucide-react';
+import { columnName, type GridPosition, type TableRange } from '../utils/noteTable';
+import { offsetWithin } from '../utils/pageObjects';
+import type { TextBlockLayout } from '../types/note';
+
+export function tableTracks(table: HTMLTableElement, box: HTMLElement) {
+  const edge = offsetWithin(table, box);
+  const x = [edge.x], y = [edge.y];
+  for (const col of table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col')) {
+    x.push(x[x.length - 1] + (col.offsetWidth || parseFloat(col.style.width) || 112));
+  }
+  for (const row of Array.from(table.rows)) {
+    y.push(y[y.length - 1] + (row.offsetHeight || parseFloat(row.style.height) || 32));
+  }
+  return { x, y };
+}
+
+interface Props {
+  selection: TableRange;
+  box: HTMLElement;
+  placement: TextBlockLayout;
+  zoom: number;
+  onSelect: (a: GridPosition, b: GridPosition, whole?: boolean) => void;
+  onMove: (event: PointerEvent) => void;
+  onDrag: (event: PointerEvent, anchor: GridPosition) => void;
+}
+
+export function TableTouchControls({ selection, box, placement, zoom, onSelect, onMove, onDrag }: Props) {
+  const { table, top, bottom, left, right } = selection;
+  const { x, y } = tableTracks(table, box);
+  const cols = x.length - 1, rows = y.length - 1;
+  if (!cols || !rows || right > cols || bottom > rows) return null;
+  const unit = 1 / (placement.scale * zoom);
+  const size = 26 * unit, gap = 5 * unit;
+  const above = placement.y * zoom > 36;
+  const rtl = table.dir === 'rtl' || /^[^a-zA-Z\u0590-\u08ff]*[\u0590-\u08ff]/.test(table.textContent ?? '');
+  const onRight = rtl || placement.x * zoom < 36;
+  const headerY = above ? y[0] - size - gap : y[rows] + 34 * unit;
+  const headerX = onRight ? x[cols] + 34 * unit : x[0] - size - gap;
+  const selectAll = () => onSelect({ row: 0, column: 0 }, { row: rows - 1, column: cols - 1 }, true);
+  const dot = (name: string, cx: number, cy: number, anchor: GridPosition) => (
+    <button className="cell-range-dot" type="button" aria-label={name} title="Drag to select cells"
+      style={{ left: cx, top: cy, width: 30 * unit, height: 30 * unit }}
+      onPointerDown={event => onDrag(event, anchor)}><span /></button>
+  );
+  return (
+    <div className="table-touch-controls" data-ink-ui="selection"
+      style={{ transform: `translate(${placement.x}px, ${placement.y}px) rotate(${placement.rotation}rad) scale(${placement.scale})`,
+        fontSize: 12 * unit, '--grid-unit': unit + 'px' } as React.CSSProperties}>
+      {x.slice(0, -1).map((pos, i) => (
+        <button key={'c' + i} type="button" className="table-axis" aria-label={'Select column ' + columnName(i)}
+          data-active={i >= left && i < right} style={{ top: headerY, left: pos, width: x[i+1] - pos, height: size }}
+          onClick={() => onSelect({ row: 0, column: i }, { row: rows - 1, column: i })}>{columnName(i)}</button>
+      ))}
+      {y.slice(0, -1).map((pos, i) => (
+        <button key={'r' + i} type="button" className="table-axis" aria-label={'Select row ' + (i+1)}
+          data-active={i >= top && i < bottom} style={{ left: headerX, top: pos, height: y[i+1] - pos, width: size }}
+          onClick={() => onSelect({ row: i, column: 0 }, { row: i, column: cols - 1 })}>{i+1}</button>
+      ))}
+      <button type="button" className="table-move-grip" aria-label="Move table" title="Drag to move or tap to select the table"
+        style={{ left: headerX + size / 2, top: headerY + size / 2, width: 38 * unit, height: 38 * unit }}
+        onPointerDown={onMove} onClick={event => { if (event.detail === 0) selectAll(); }}>
+        <Move size={17 * unit} />
+      </button>
+      <div className="cell-selection-frame" style={{ left: x[left], top: y[top], width: x[right] - x[left], height: y[bottom] - y[top] }} />
+      {dot('Extend selection top right', x[right], y[top], { row: bottom - 1, column: left })}
+      {dot('Extend selection bottom left', x[left], y[bottom], { row: top, column: right - 1 })}
+    </div>
+  );
+}

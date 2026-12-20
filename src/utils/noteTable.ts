@@ -381,3 +381,73 @@ export function changeTableShape(
   recalculateTable(table);
   return grid[Math.min(vertical ? index : rowIndex, grid.length - 1)]?.[Math.min(vertical ? colIndex : index, columns.children.length - 1)] ?? null;
 }
+
+export type TableRange = NonNullable<ReturnType<typeof cellRange>>;
+export type GridPosition = { row: number; column: number };
+
+// A touch selection must include every merged cell it intersects in full.
+export function selectionCorners(grid: Grid, a: GridPosition, b: GridPosition) {
+  let top = Math.min(a.row, b.row), bottom = Math.max(a.row, b.row);
+  let left = Math.min(a.column, b.column), right = Math.max(a.column, b.column);
+  if (!grid[top]?.[left] || !grid[bottom]?.[right]) return null;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let c = left; c <= right; c++) {
+      if (grid[top][c] && grid[top - 1]?.[c] === grid[top][c]) { top--; changed = true; }
+      if (grid[bottom][c] && grid[bottom + 1]?.[c] === grid[bottom][c]) { bottom++; changed = true; }
+    }
+    for (let r = top; r <= bottom; r++) {
+      if (grid[r][left] && grid[r][left - 1] === grid[r][left]) { left--; changed = true; }
+      if (grid[r][right] && grid[r][right + 1] === grid[r][right]) { right++; changed = true; }
+    }
+  }
+  return { start: grid[top][left], end: grid[bottom][right] };
+}
+
+export function moveDestination(source: TableRange, dy: number, dx: number) {
+  const { grid, top, bottom, left, right, cells } = source;
+  const targets = new Set<Cell>();
+  let occupied = false;
+  for (let r = top; r < bottom; r++) {
+    for (let c = left; c < right; c++) {
+      const cell = grid[r + dy]?.[c + dx];
+      if (!cell) return null;
+      if (targets.has(cell)) continue;
+      if (!cells.has(cell)) {
+        if (cell.rowSpan > 1 || cell.colSpan > 1) return null;
+        if (cell.textContent?.trim() || cell.dataset.cellFormula || cell.querySelector('img,hr,a')) occupied = true;
+      }
+      targets.add(cell);
+    }
+  }
+  return { targets, occupied };
+}
+
+// Move the cell nodes themselves to retain rich content, formatting and merge slots.
+export function moveCells(source: TableRange, dy: number, dx: number, replace = false) {
+  const { grid, table, top, bottom, left, right } = source;
+  const dest = moveDestination(source, dy, dx);
+  if (!dest || (dest.occupied && !replace) || (!dx && !dy)) return false;
+  const corners = selectionCorners(grid, { row: top, column: left }, { row: bottom - 1, column: right - 1 });
+  if (!corners || !table.contains(corners.start) || !table.contains(corners.end)) return false;
+  const expanded = cellRange(corners.start, corners.end);
+  if (!expanded || expanded.top !== top || expanded.bottom !== bottom || expanded.left !== left || expanded.right !== right) return false;
+  // A remote edit or undo during the drag must not be overwritten by a stale grid.
+  if (expanded.grid.length !== grid.length || expanded.grid.some((line, r) =>
+    line.length !== grid[r].length || line.some((cell, c) => grid[r][c] !== cell))) return false;
+  const block = grid.slice(top, bottom).map(line => line.slice(left, right));
+  for (let r = top; r < bottom; r++) {
+    for (let c = left; c < right; c++) grid[r][c] = blankCell();
+  }
+  block.forEach((line, r) => line.forEach((cell, c) => { grid[top + r + dy][left + c + dx] = cell; }));
+  renderGrid(table, grid, Math.max(...grid.map(line => line.length)));
+  table.querySelectorAll<Cell>('[data-cell-formula]').forEach(cell => {
+    cell.dataset.cellFormula = cell.dataset.cellFormula!.replace(referencePattern, (ref, name, number) => {
+      const r = Number(number) - 1, c = columnIndex(name);
+      return r >= top && r < bottom && c >= left && c < right ? columnName(c + dx) + (r + dy + 1) : ref;
+    });
+  });
+  recalculateTable(table);
+  return true;
+}
