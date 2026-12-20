@@ -3070,6 +3070,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const tableBox = selectedTable?.closest<HTMLElement>(tableBoxSelector);
   const layer = textLayerRef.current;
   const tablePlacement = tableBox && layer ? pageBoxPlacement(tableBox, layer, textBlockLayout) : null;
+  const tableBounds = tableBox && layer ? measureBox(tableBox, layer, textBlockLayout) : null;
+  const tableFrame = tableBounds && liveTransform && tableBox && transformingObjects.current.has(tableBox)
+    ? transformBounds(tableBounds, liveTransform) : tableBounds;
   const textWidthHandle = (box: HTMLElement | null, origin: Point = { x: 0, y: 0 }) => {
     if (!box || !layer || box.matches(tableBoxSelector)) return null;
     const placement = pageBoxPlacement(box, layer, textBlockLayout);
@@ -3644,8 +3647,23 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                         key: controlledTextBox, ids: [], box: controlledTextBox, bounds: editingBounds,
                       })}><MoveDiagonal2 /></button>
                   </>}
+                  {tableBox && tableBounds && tableFrame && (
+                    <button type="button" className="text-scale-knob" data-ink-ui="text-tools"
+                      aria-label="Scale table" title="Drag to resize the whole table"
+                      style={{ left: tableFrame.x + tableFrame.width + 18 / zoom,
+                        top: tableFrame.y + tableFrame.height + 18 / zoom,
+                        transform: 'translate(-50%, -50%) scale(' + 1 / zoom + ')' }}
+                      onPointerDown={event => {
+                        if (!event.isPrimary || isPinchingRef.current) return;
+                        const single = selectedBoxes.length === 1 && selectedBoxes[0] === tableBox &&
+                          !selectedPictures.length && !selectedIds.length && selectionBounds;
+                        beginTransform('resize', 'se', event, undefined, single ? undefined : {
+                          key: tableBox, ids: [], box: tableBox, bounds: tableBounds,
+                        });
+                      }}><MoveDiagonal2 /></button>
+                  )}
                   {selectedTable && tableBox && tablePlacement && !liveTransform && (
-                    <TableResizeHandles table={selectedTable} box={tableBox} placement={tablePlacement}
+                    <TableResizeHandles table={selectedTable} box={tableBox} placement={tablePlacement} zoom={zoom}
                       onStart={beginTableResize}
                       onStep={(index, axis, delta) => {
                         const size = dimensionSize(selectedTable, index, axis);

@@ -362,7 +362,7 @@ it.each([
   const note = { id: 'scratch', title: 'Scratch', content: '', inkStrokes: [],
     tags: [], color: '', createdAt: 0, updatedAt: 0 };
   let onSave!: (content: string) => void;
-  const saved = new Promise<string>((resolve) => { onSave = resolve; });
+  const saved = new Promise<string>((resolve) => { onSave = vi.fn(resolve); });
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.matches('[data-note-table]') ? 240 : 0;
   });
@@ -396,6 +396,21 @@ it.each([
   expect(object.style.left).toBe(left);
   expect(object.style.top).toBe(top);
   expect(container.querySelector('.note-insertion-point')).toBeNull();
+  if (kind === 'Table') {
+    const grip = () => container.querySelector<HTMLButtonElement>('[aria-label="Scale table"]')!;
+    const markup = object.querySelector('table')!.outerHTML;
+    const x = parseFloat(grip().style.left);
+    const y = parseFloat(grip().style.top);
+    pointer(grip(), 'pointerdown', x, y, 'touch', 1);
+    pointer(grip(), 'pointermove', x - 129, y - 29, 'touch', 1);
+    expect(object.style.transform).toContain('scale(0.5)');
+    pointer(grip(), 'pointerup', x - 129, y - 29);
+    expect(object.style.scale).toBe('0.5');
+    expect(onSave).toHaveBeenLastCalledWith(expect.stringContaining('scale: 0.5'));
+    expect(object.querySelector('table')!.outerHTML).toBe(markup);
+    expect(container.querySelector('.table-resize-column')).not.toBeNull();
+    expect(container.querySelector('.table-resize-row')).not.toBeNull();
+  }
 });
 
 it('flushes rapid pen strokes on lift without clearing either layer, even with resting touches', () => {

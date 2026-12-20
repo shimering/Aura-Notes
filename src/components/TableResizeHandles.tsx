@@ -9,11 +9,12 @@ interface TableResizeHandlesProps {
   table: HTMLTableElement;
   box: HTMLElement;
   placement: TextBlockLayout;
+  zoom: number;
   onStart: (event: PointerEvent, index: number, axis: TableResizeAxis) => void;
   onStep: (index: number, axis: TableResizeAxis, delta: number) => void;
 }
 
-export function TableResizeHandles({ table, box, placement, onStart, onStep }: TableResizeHandlesProps) {
+export function TableResizeHandles({ table, box, placement, zoom, onStart, onStep }: TableResizeHandlesProps) {
   const rows = Array.from(table.rows);
   const columns = Array.from(table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col'));
   const edge = offsetWithin(table, box);
@@ -27,7 +28,7 @@ export function TableResizeHandles({ table, box, placement, onStart, onStep }: T
     return (
       <button key={`${axis}-${index}`} type="button" className={`table-resize-handle table-resize-${axis}`}
         title={label} aria-label={label}
-        style={{ left, top }}
+        style={{ left, top, scale: 1 / (zoom * placement.scale), transformOrigin: 'top left' }}
         onPointerDown={(event) => onStart(event, index, axis)}
         onKeyDown={(event) => {
           const direction = event.key === (isColumn ? 'ArrowRight' : 'ArrowDown') ? 1
