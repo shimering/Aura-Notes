@@ -451,3 +451,44 @@ export function moveCells(source: TableRange, dy: number, dx: number, replace = 
   recalculateTable(table);
   return true;
 }
+
+// Resize from the trailing edge in one pass. Retained cells keep their identity,
+// including merged cells that cross the new edge.
+export function setTableCount(table: HTMLTableElement, axis: 'row' | 'column', count: number,
+  size: number, confirmRemoval: () => boolean) {
+  const grid = tableGrid(table);
+  const vertical = axis === 'row';
+  const columns = table.querySelector(':scope > colgroup');
+  if (!columns || !Number.isInteger(count) || count < 1) return false;
+  const old = vertical ? grid.length : columns.children.length;
+  const width = vertical ? columns.children.length : count;
+  if (count === old || width * (vertical ? count : grid.length) > 100000) return false;
+
+  if (count < old) {
+    const removesData = grid.some((line, r) => line.some((cell, c) =>
+      (vertical ? r : c) >= count && line[c - 1] !== cell && grid[r - 1]?.[c] !== cell &&
+      (cell.dataset.cellFormula || cell.textContent?.trim() || cell.querySelector('img,hr,a'))));
+    if (removesData && !confirmRemoval()) return false;
+  }
+
+  if (vertical) {
+    while (grid.length > count) { table.deleteRow(-1); grid.pop(); }
+    while (grid.length < count) {
+      table.insertRow().style.height = Math.round(size) + 'px';
+      grid.push([]);
+    }
+  } else {
+    while (columns.children.length > count) columns.lastElementChild!.remove();
+    while (columns.children.length < count) columns.append(makeColumn(Math.round(size)));
+    for (const line of grid) line.length = count;
+  }
+  renderGrid(table, grid, width);
+  if (count < old) {
+    table.querySelectorAll<Cell>('[data-cell-formula]').forEach(cell => {
+      cell.dataset.cellFormula = cell.dataset.cellFormula!.replace(referencePattern, (ref, col, row) =>
+        (vertical ? Number(row) - 1 : columnIndex(col)) >= count ? '#REF!' : ref);
+    });
+  }
+  recalculateTable(table);
+  return true;
+}

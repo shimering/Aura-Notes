@@ -1315,3 +1315,80 @@ it('uses table headers, blue dots and a separate move grip on touch screens', as
   expect(save.mock.lastCall?.[0]).not.toContain('data-range-cell');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });
+
+it.each(['pen', 'select'] as const)('double-tapping blank paper in %s focuses one new text box', async tool => {
+  const editor = createRef<TextEditorRef>();
+  const note = { id: 'blank', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  function Workspace() {
+    const [editable, setEditable] = useState(false);
+    return <InkCanvas noteId={note.id} isTablet defaultTool={tool} strokes={[]} pageLayout="portrait"
+      onChangeStrokes={onChangeStrokes} onChangeBackground={() => {}} onScribbleToText={() => {}}
+      onToolChange={next => setEditable(next === 'text')} textEditor={editor}
+      textLayer={<TextEditor ref={editor} note={note} editable={editable} onChangeContent={() => {}} embedded />} />;
+  }
+  act(() => root.render(<Workspace />));
+  const canvas = container.querySelector('.ink-canvas')!;
+  const tap = (x: number) => {
+    pointer(canvas, 'pointerdown', x, 154, 'touch', 1);
+    pointer(canvas, 'pointerup', x, 154);
+  };
+  tap(60);
+  tap(240);
+  expect(container.querySelector('[data-note-positioned]')).toBeNull();
+  tap(243);
+  expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(1);
+  const box = container.querySelector<HTMLElement>('[data-note-positioned]')!;
+  expect(document.activeElement).toBe(box);
+  expect(box.getAttribute('contenteditable')).toBe('true');
+  expect(box.style.left).toBe('243px');
+  expect(box.style.top).toBe('154px');
+  expect(onChangeStrokes).not.toHaveBeenCalled();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});
+
+it('taps and drags table count handles, commits on release and cancels safely', async () => {
+  const editor = createRef<TextEditorRef>();
+  const save = vi.fn();
+  const note = { id: 'edge', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  act(() => root.render(<InkCanvas noteId={note.id} isTablet pageLayout="canvas" strokes={[]} onChangeStrokes={onChangeStrokes}
+    onChangeBackground={() => {}} onScribbleToText={() => {}} textEditor={editor}
+    textLayer={<TextEditor ref={editor} note={note} onChangeContent={save} embedded />} />));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: (type: string) => type === 'text/plain' ? 'a\tb\nc\td' : '' } });
+  act(() => { document.body.dispatchEvent(paste); });
+  const table = container.querySelector<HTMLTableElement>('[data-note-table] table')!;
+  const canvas = container.querySelector('.ink-canvas')!;
+  const start = (axis: string) => pointer(container.querySelector(`[aria-label="Add or remove ${axis}"]`)!,
+    'pointerdown', 300, 300, 'touch', 1);
+  start('rows');
+  pointer(canvas, 'pointermove', 300, 364, 'touch', 1);
+  expect(table.rows.length).toBe(2);
+  expect(container.querySelector('.table-count-handle span')?.textContent).toBe('4 rows');
+  pointer(canvas, 'pointerup', 300, 364);
+  expect(table.rows.length).toBe(4);
+  start('rows');
+  pointer(canvas, 'pointerup', 300, 236);
+  expect(table.rows.length).toBe(2);
+  start('columns');
+  pointer(canvas, 'pointerup', 300, 300);
+  expect(table.rows[0].cells.length).toBe(3);
+  start('columns');
+  pointer(canvas, 'pointermove', 524, 300, 'touch', 1);
+  pointer(canvas, 'pointercancel', 524, 300);
+  expect(table.rows[0].cells.length).toBe(3);
+  start('columns');
+  pointer(canvas, 'pointerup', 524, 300);
+  expect(table.rows[0].cells.length).toBe(5);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  start('columns');
+  pointer(canvas, 'pointerup', -160, 300);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(table.rows[0].cells.length).toBe(5);
+  confirm.mockReturnValue(true);
+  start('columns');
+  pointer(canvas, 'pointerup', -160, 300);
+  expect(table.rows[0].cells.length).toBe(1);
+  expect(table.textContent).toBe('ac');
+  expect(save.mock.lastCall?.[0]).not.toContain('>b<');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+});

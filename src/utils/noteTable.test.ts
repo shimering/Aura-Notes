@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
-import { tableGrid, selectionCorners, cellRange, moveCells, mergeCells, unmergeCell, changeTableShape, createNoteTable, recalculateTable, setCellFormula, setTableDimension } from './noteTable';
+import { setTableCount, tableGrid, selectionCorners, cellRange, moveCells, mergeCells, unmergeCell, changeTableShape, createNoteTable, recalculateTable, setCellFormula, setTableDimension } from './noteTable';
 import { sanitizeNoteHtml } from './noteHtml';
 
 it('recalculates cell dependencies after values change and keeps formulas saved', () => {
@@ -125,4 +125,21 @@ it('supports overlapping moves, tracks formulas and refuses to overwrite occupie
   expect(total.dataset.cellFormula).toBe('=B1+C1');
   expect(total.textContent).toBe('12');
   expect(d.textContent).toBe('keep');
+});
+
+it('trims merged edges and invalidates references to removed cells', () => {
+  const table = createNoteTable(3, 4);
+  const merged = mergeCells(table.rows[0].cells[1], table.rows[1].cells[3])!;
+  merged.textContent = 'Keep';
+  const total = table.rows[2].cells[0];
+  setCellFormula(table, total, '=D3+B3');
+  expect(setTableCount(table, 'column', 2, 112, () => false)).toBe(true);
+  expect(merged.colSpan).toBe(1);
+  expect(merged.rowSpan).toBe(2);
+  expect(total.dataset.cellFormula).toBe('=#REF!+B3');
+  expect(setTableCount(table, 'row', 1, 32, () => false)).toBe(false);
+  expect(setTableCount(table, 'row', 1, 32, () => true)).toBe(true);
+  expect(merged.rowSpan).toBe(1);
+  expect(merged.textContent).toBe('Keep');
+  expect(setTableCount(table, 'row', 0, 32, () => true)).toBe(false);
 });

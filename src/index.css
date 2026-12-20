@@ -2161,3 +2161,32 @@ dialog.note-tools {
 .editable-note-content [data-cell-drop] { box-shadow: inset 0 0 0 2px #059669, inset 0 0 0 9999px #10b98135; }
 .editable-note-content [data-cell-drop="occupied"] { box-shadow: inset 0 0 0 2px #d97706, inset 0 0 0 9999px #f59e0b33; }
 .editable-note-content [data-cell-lifted] { opacity: .58; }
+.table-count-handle {
+  border-radius: 50%;
+  color: var(--grid-blue);
+  background: white;
+  box-shadow: 0 1px 5px #15355838, inset 0 0 0 var(--grid-unit) #accdf0;
+  transform: translate(-50%, -50%);
+  cursor: ns-resize;
+  z-index: 2;
+}
+.table-count-handle[data-axis="column"] { cursor: ew-resize; }
+.table-count-handle[data-axis="column"] svg { transform: rotate(90deg); }
+.table-count-handle:active { color: white; background: var(--grid-blue); }
+.table-count-handle span {
+  position: absolute;
+  bottom: 115%;
+  padding: .45em .75em;
+  white-space: nowrap;
+  color: white;
+  background: #1859a9;
+  border-radius: .65em;
+  font-weight: 600;
+}
+.table-count-preview {
+  position: absolute;
+  z-index: 1;
+  background: #1477e62b;
+  outline: var(--grid-stroke) dashed #1477e6;
+}
+.table-count-preview[data-removing="true"] { background: #ef444439; outline-color: #dc2626; }

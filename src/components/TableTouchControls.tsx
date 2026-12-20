@@ -1,5 +1,5 @@
 import type { PointerEvent } from 'react';
-import { Move } from 'lucide-react';
+import { Move, Equal } from 'lucide-react';
 import { columnName, type GridPosition, type TableRange } from '../utils/noteTable';
 import { offsetWithin } from '../utils/pageObjects';
 import type { TextBlockLayout } from '../types/note';
@@ -16,7 +16,13 @@ export function tableTracks(table: HTMLTableElement, box: HTMLElement) {
   return { x, y };
 }
 
+type Axis = 'row' | 'column';
+export type CountPreview = { axis: Axis; count: number; edge: number };
+
 interface Props {
+  preview: CountPreview | null;
+  onCountDrag: (event: PointerEvent, axis: Axis) => void;
+  onCountChange: (axis: Axis, count: number, size: number) => void;
   selection: TableRange;
   box: HTMLElement;
   placement: TextBlockLayout;
@@ -26,7 +32,7 @@ interface Props {
   onDrag: (event: PointerEvent, anchor: GridPosition) => void;
 }
 
-export function TableTouchControls({ selection, box, placement, zoom, onSelect, onMove, onDrag }: Props) {
+export function TableTouchControls({ selection, box, placement, zoom, onSelect, onMove, onDrag, preview, onCountDrag, onCountChange }: Props) {
   const { table, top, bottom, left, right } = selection;
   const { x, y } = tableTracks(table, box);
   const cols = x.length - 1, rows = y.length - 1;
@@ -36,8 +42,42 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
   const above = placement.y * zoom > 36;
   const rtl = table.dir === 'rtl' || /^[^a-zA-Z\u0590-\u08ff]*[\u0590-\u08ff]/.test(table.textContent ?? '');
   const onRight = rtl || placement.x * zoom < 36;
-  const headerY = above ? y[0] - size - gap : y[rows] + 34 * unit;
-  const headerX = onRight ? x[cols] + 34 * unit : x[0] - size - gap;
+  const headerY = above ? y[0] - size - gap : y[rows] + 46 * unit;
+  const headerX = onRight ? x[cols] + 46 * unit : x[0] - size - gap;
+  const countHandle = (axis: Axis) => {
+    const row = axis === 'row';
+    const edges = row ? y : x;
+    const total = edges.length - 1;
+    const active = preview?.axis === axis ? preview : null;
+    const end = edges[total];
+    const edge = active?.edge ?? end;
+    const label = 'Add or remove ' + axis + 's';
+    const step = (amount: number) => onCountChange(axis, total + amount,
+      Math.min(1200, Math.max(24, end - edges[total - 1])));
+    return <>
+      {active && <div className="table-count-preview" data-removing={active.count < total}
+        style={{ left: row ? x[0] : Math.min(edge, end), top: row ? Math.min(edge, end) : y[0],
+          width: row ? x[cols] - x[0] : Math.abs(edge - end),
+          height: row ? Math.abs(edge - end) : y[rows] - y[0] }} />}
+      <button type="button" className="table-count-handle" data-axis={axis}
+        aria-label={label} title={label + ' — tap to add one or drag to change the count'}
+        style={{ left: row ? headerX + size / 2 : edge + 20 * unit,
+          top: row ? edge + 20 * unit : headerY + size / 2, width: 36 * unit, height: 36 * unit }}
+        onPointerDown={event => onCountDrag(event, axis)}
+        onClick={event => { if (event.detail === 0) step(1); }}
+        onKeyDown={event => {
+          const direction = event.key === (row ? 'ArrowDown' : 'ArrowRight') ? 1
+            : event.key === (row ? 'ArrowUp' : 'ArrowLeft') ? -1 : 0;
+          if (!direction) return;
+          event.preventDefault();
+          event.stopPropagation();
+          step(direction);
+        }}>
+        <Equal size={18 * unit} />
+        {active && <span role="status">{active.count} {axis}{active.count === 1 ? '' : 's'}</span>}
+      </button>
+    </>;
+  };
   const selectAll = () => onSelect({ row: 0, column: 0 }, { row: rows - 1, column: cols - 1 }, true);
   const dot = (name: string, cx: number, cy: number, anchor: GridPosition) => (
     <button className="cell-range-dot" type="button" aria-label={name} title="Drag to select cells"
@@ -63,6 +103,8 @@ export function TableTouchControls({ selection, box, placement, zoom, onSelect, 
         onPointerDown={onMove} onClick={event => { if (event.detail === 0) selectAll(); }}>
         <Move size={17 * unit} />
       </button>
+      {countHandle('row')}
+      {countHandle('column')}
       <div className="cell-selection-frame" style={{ left: x[left], top: y[top], width: x[right] - x[left], height: y[bottom] - y[top] }} />
       {dot('Extend selection top right', x[right], y[top], { row: bottom - 1, column: left })}
       {dot('Extend selection bottom left', x[left], y[bottom], { row: top, column: right - 1 })}

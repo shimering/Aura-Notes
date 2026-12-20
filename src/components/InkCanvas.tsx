@@ -39,8 +39,8 @@ import {
   pointInTextLayer, snapObjectMove, transformBox, transformPicture,
 } from '../utils/pageObjects';
 import { clipboardTable } from '../utils/clipboardTable';
-import { TableTouchControls, tableTracks } from './TableTouchControls';
-import { moveCells, moveDestination, selectionCorners, type GridPosition } from '../utils/noteTable';
+import { TableTouchControls, tableTracks, type CountPreview } from './TableTouchControls';
+import { setTableCount, moveCells, moveDestination, selectionCorners, type GridPosition } from '../utils/noteTable';
 import { cellRange, mergeCells, unmergeCell, dimensionSize, dimensionTarget, pasteTableAt, setTableDimension, tableBoxSelector } from '../utils/noteTable';
 import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
@@ -410,6 +410,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const canvasPointerType = useRef('');
   const selectedBoxesRef = useRef<HTMLElement[]>([]);
   const [tableCell, setTableCell] = useState<HTMLTableCellElement | null>(null);
+  const [countPreview, setCountPreview] = useState<CountPreview | null>(null);
   const [wholeTable, setWholeTable] = useState(false);
   const [cellEnd, setCellEnd] = useState<HTMLTableCellElement | null>(null);
   // Explicit Select cells keeps the first corner pinned. A direct handle
@@ -2666,7 +2667,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       return;
     }
     setSelectedTextBox(null);
-    if (!hit?.cell || editingBox) lastTextTap.current = null;
+    // Blank paper also participates in double-tap recognition.
+    if ((hit && !hit.cell) || editingBox) lastTextTap.current = null;
     if (hit && (!editing || hit.cell)) {
       const pressedAt = performance.now();
       const tapObject = () => {
@@ -2720,7 +2722,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
           setInsertionPoint(null);
         } else {
           const tap = registerTextTap(null, client, pressedAt);
-          if (tap === true && textEditor?.current && selectedToolRef.current !== 'select') {
+          if (tap === true && textEditor?.current) {
             insertTextBoxAt(point);
             return;
           }
@@ -3313,6 +3315,76 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     transformCleanupRef.current = abort;
   };
 
+  const changeCount = (axis: TableResizeAxis, count: number, size: number) => {
+    if (!selectedTable || !getEditor()?.contains(selectedTable)) return;
+    textEditor?.current?.finishEditing();
+    if (!setTableCount(selectedTable, axis, count, size, () =>
+      window.confirm(`Remove the selected ${axis}s and their contents?`))) return;
+    extendCells.current = false;
+    setCellEnd(null);
+    setWholeTable(false);
+    if (!tableCell || !selectedTable.contains(tableCell)) {
+      setTableCell(selectedTable.querySelector<HTMLTableCellElement>('td, th'));
+    }
+    saveObjects();
+  };
+
+  const beginCountDrag = (event: React.PointerEvent, axis: TableResizeAxis) => {
+    if (!selectedTable || !tablePlacement || !tableBox || transformDragRef.current ||
+        isPinchingRef.current || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearTouchTap();
+    lastTextTap.current = null;
+    const tracks = tableTracks(selectedTable, tableBox);
+    const vertical = axis === 'row';
+    const edges = vertical ? tracks.y : tracks.x;
+    const old = edges.length - 1;
+    const max = Math.floor(100000 / ((vertical ? tracks.x : tracks.y).length - 1));
+    const size = Math.min(1200, Math.max(24, edges[old] - edges[old - 1]));
+    const pointer = event.pointerId;
+    const origin = { x: event.clientX, y: event.clientY,
+      scale: zoomRef.current * tablePlacement.scale, rotation: tablePlacement.rotation };
+    let dragged = false;
+    let count = old;
+    transformDragRef.current = true;
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return;
+      const local = pointInTextLayer({ x: next.clientX, y: next.clientY }, origin);
+      const delta = vertical ? local.y : local.x;
+      if (!dragged && Math.hypot(local.x, local.y) * origin.scale < 6) return;
+      dragged = true;
+      // Snap inward to actual row/column boundaries, even for mixed sizes.
+      count = old;
+      while (count > 1 && edges[old] + delta < (edges[count] + edges[count - 1]) / 2) count--;
+      if (delta > 0) count = Math.min(max, old + Math.round(delta / size));
+      const edge = count > old ? edges[old] + (count - old) * size : edges[count];
+      setCountPreview({ axis, count, edge });
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', abort);
+      transformDragRef.current = false;
+      transformCleanupRef.current = null;
+      setCountPreview(null);
+      if (commit && (!dragged || count !== old)) changeCount(axis, dragged ? count : old + 1, size);
+    };
+    const up = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return;
+      move(next);
+      finish(true);
+    };
+    const cancel = (next: PointerEvent) => { if (next.pointerId === pointer) finish(false); };
+    const abort = () => finish(false);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', abort);
+    transformCleanupRef.current = abort;
+  };
+
   const beginTableResize = (
     event: React.PointerEvent, index: number, axis: TableResizeAxis,
   ) => {
@@ -3851,6 +3923,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                   {activeCells && tableBox && tablePlacement && tableBounds && !liveTransform &&
                     !selectedIds.length && !selectedPictures.length && selectedBoxes.length <= 1 && (
                     <TableTouchControls selection={activeCells} box={tableBox} placement={tablePlacement} zoom={zoom}
+                      preview={countPreview} onCountDrag={beginCountDrag} onCountChange={changeCount}
                       onSelect={selectGrid}
                       onDrag={(event, anchor) => {
                         if (!event.isPrimary || event.button !== 0) return;
