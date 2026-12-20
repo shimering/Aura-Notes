@@ -5,7 +5,8 @@ import { pdfData, sanitizeNoteHtml } from '../utils/noteHtml';
 import { endsWord, findNoteLinks, isNoteLink } from '../utils/noteLinks';
 import type { Point } from '../utils/inkSelection';
 import { boxSelector, offsetWithin, placePicture } from '../utils/pageObjects';
-import { createNoteTable, ensureTableColumns, recalculateTable, tableBoxSelector } from '../utils/noteTable';
+import { clipboardTable } from '../utils/clipboardTable';
+import { pasteTableAt, createNoteTable, ensureTableColumns, recalculateTable, tableBoxSelector } from '../utils/noteTable';
 import { compressImageFile } from '../utils/imageCompression';
 
 export type InsertionPosition = Point & { centered?: boolean };
@@ -20,7 +21,7 @@ export interface TextEditorRef {
   savePageObjects: () => void;
   dropPictures: (files: File[], position: InsertionPosition) => Promise<HTMLImageElement[]>;
   applyFormat: (command: string, value?: string) => Promise<void>;
-  insertTable: (rows: number, columns: number, position: InsertionPosition) => HTMLElement | undefined;
+  insertTable: (rows: number, columns: number, position: InsertionPosition, imported?: HTMLTableElement) => HTMLElement | undefined;
   insertPdf: (file: File) => Promise<void>;
   /** The link under a client point, so a tap opens it outside edit mode. */
 }
@@ -602,6 +603,20 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (box) insertMarkup(box, getEditorRange(box), markup);
   };
 
+  const insertTable = (rows: number, columns: number, point: InsertionPosition, imported?: HTMLTableElement) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const box = createTextBox(point, null, '');
+    box.dataset.noteTable = 'true';
+    const table = imported ?? createNoteTable(rows, columns);
+    box.append(table);
+    editor.append(box);
+    if (point.centered) centerBox(box, point);
+    finishEditing();
+    handleInput();
+    return box;
+  };
+
   useImperativeHandle(ref, () => ({
     focusEditor: () => {
       const box = getWritingBox();
@@ -620,19 +635,7 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     dropPictures,
     replacePicture,
     applyFormat: handleFormat,
-    insertTable: (rows, columns, point) => {
-      const editor = editorRef.current;
-      if (!editor) return;
-      const box = createTextBox(point, null, '');
-      box.dataset.noteTable = 'true';
-      const table = createNoteTable(rows, columns);
-      box.append(table);
-      editor.append(box);
-      if (point.centered) centerBox(box, point);
-      finishEditing();
-      handleInput();
-      return box;
-    },
+    insertTable,
     insertPdf,
   }));
 
@@ -641,6 +644,25 @@ export const TextEditor = forwardRef<TextEditorRef, TextEditorProps>((
     if (!box) return;
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain');
+    const table = clipboardTable(e.clipboardData.getData('text/html'), text);
+    if (table) {
+      const host = activeHost.current;
+      if (host instanceof HTMLTableCellElement) {
+        finishEditing();
+        const first = pasteTableAt(host, table);
+        if (first) {
+          handleInput();
+          editBox(box, first);
+          return;
+        }
+      }
+      const inserted = insertTable(0, 0, {
+        x: parseFloat(box.style.left) || box.offsetLeft,
+        y: (parseFloat(box.style.top) || box.offsetTop) + (boxHasContent(box) ? box.offsetHeight + 8 : 0),
+      }, table);
+      if (inserted) editBox(inserted);
+      return;
+    }
     document.execCommand('insertText', false, text);
     if (linkifyText(activeHost.current ?? box)) handleInput();
   };

@@ -38,7 +38,8 @@ import {
   boxPlacement, boxSelector, measureBox, measurePicture, offsetWithin, pageBoxPlacement,
   pointInTextLayer, snapObjectMove, transformBox, transformPicture,
 } from '../utils/pageObjects';
-import { setTableDimension, tableBoxSelector, tableDimensions } from '../utils/noteTable';
+import { clipboardTable } from '../utils/clipboardTable';
+import { dimensionSize, dimensionTarget, pasteTableAt, setTableDimension, tableBoxSelector } from '../utils/noteTable';
 import { TableResizeHandles, type TableResizeAxis } from './TableResizeHandles';
 import { TableToolbar } from './TableToolbar';
 import { useTabletTools } from './TabletTools';
@@ -2268,8 +2269,8 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     return () => window.removeEventListener('keydown', onKey);
   }, [onChangeArrows, selectedArrowId]);
 
-  const insertTable = (rows: number, columns: number) => {
-    const box = textEditor?.current?.insertTable(rows, columns, pointInEditor(getInsertionPosition()));
+  const insertTable = (rows: number, columns: number, imported?: HTMLTableElement, point = getInsertionPosition()) => {
+    const box = textEditor?.current?.insertTable(rows, columns, pointInEditor(point), imported);
     if (!box) return;
     setInsertionPoint(null);
     setSelection([], [box]);
@@ -2450,10 +2451,40 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     };
   }, [pasteMenu]);
 
-  const handleImagePaste = (event: React.ClipboardEvent) => {
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || !event.clipboardData || !textEditor?.current || pasteMenu ||
+          !(target instanceof Element) || target.closest('input,textarea,[contenteditable=true]') ||
+          (target !== document.body && !scrollRef.current?.contains(target))) return;
+      const table = clipboardTable(event.clipboardData.getData('text/html'), event.clipboardData.getData('text/plain'));
+      if (!table) return;
+      event.preventDefault();
+      if (tableCell && getEditor()?.contains(tableCell)) {
+        const first = pasteTableAt(tableCell, table);
+        if (first) {
+          setTableCell(first);
+          saveObjects();
+          return;
+        }
+      }
+      insertTable(0, 0, table);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
+
+  const handleCanvasPaste = (event: React.ClipboardEvent) => {
     if (!pasteMenu) return;
     event.preventDefault();
-    const { files, items } = event.clipboardData;
+    const data = event.clipboardData;
+    const table = clipboardTable(data.getData?.('text/html') ?? '', data.getData?.('text/plain') ?? '');
+    if (table) {
+      setPasteMenu(null);
+      insertTable(0, 0, table, pasteMenu.point);
+      return;
+    }
+    const { files, items } = data;
     const images = Array.from(files).filter((file) => file.type.startsWith('image/'));
     if (!images.length) {
       for (const item of Array.from(items)) {
@@ -2463,14 +2494,14 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
     }
     if (!images.length) {
-      setPictureError('Copy an image before pasting.');
+      setPictureError('Copy a table or image before pasting.');
       return;
     }
     setPasteMenu(null);
     void placePictures(images, pasteMenu.point, pasteMenu.noteId);
   };
 
-  const pasteImage = async () => {
+  const pasteFromClipboard = async () => {
     if (!pasteMenu || pastePending.current === pasteMenu) return;
     const systemPaste = { ...pasteMenu, useSystemPaste: true };
     const touchWebKit = navigator.maxTouchPoints > 0 && window.CSS?.supports('-webkit-touch-callout', 'none');
@@ -2493,6 +2524,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
     pastePending.current = pasteMenu;
     try {
       const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const read = async (type: string) => item.types.includes(type) ? (await item.getType(type)).text() : '';
+        const table = clipboardTable(await read('text/html'), await read('text/plain'));
+        if (pasteMenuRef.current !== pasteMenu || selectionNoteId.current !== pageId) return;
+        if (table) {
+          setPasteMenu(null);
+          insertTable(0, 0, table, point);
+          return;
+        }
+      }
       const files: File[] = [];
       for (const item of items) {
         const type = item.types.find((mime) => /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime));
@@ -2500,7 +2541,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       }
       if (pasteMenuRef.current !== pasteMenu || selectionNoteId.current !== pageId) return;
       if (!files.length) {
-        setPictureError('Copy an image before pasting.');
+        setPictureError('Copy a table or image before pasting.');
         return;
       }
       setPasteMenu(null);
@@ -3103,18 +3144,16 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   };
 
   const beginTableResize = (
-    event: React.PointerEvent, cell: HTMLTableCellElement, axis: TableResizeAxis,
+    event: React.PointerEvent, index: number, axis: TableResizeAxis,
   ) => {
     if (!selectedTable || !tablePlacement || transformDragRef.current || isPinchingRef.current ||
         event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     event.stopPropagation();
     const pointer = event.pointerId;
-    const row = cell.parentElement as HTMLTableRowElement;
-    const target = axis === 'row' ? row
-      : selectedTable.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col')[cell.cellIndex];
+    const target = dimensionTarget(selectedTable, index, axis);
     if (!target) return;
-    const startSize = axis === 'row' ? row.offsetHeight : cell.offsetWidth;
+    const startSize = axis === 'row' ? target.offsetHeight : dimensionSize(selectedTable, index, axis);
     const previousStyle = axis === 'row' ? target.style.height : target.style.width;
     const previousTableWidth = selectedTable.style.width;
     const start = { x: event.clientX, y: event.clientY };
@@ -3129,7 +3168,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       const delta = axis === 'column' ? x : y;
       if (!changed && Math.abs(delta) < 1) return;
       changed = true;
-      setTableDimension(selectedTable, cell, axis, startSize + delta);
+      setTableDimension(selectedTable, index, axis, startSize + delta);
       setObjectSizeVersion((version) => version + 1);
     };
     const finish = (commit: boolean) => {
@@ -3140,7 +3179,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
       transformCleanupRef.current = null;
       transformDragRef.current = false;
       if (!changed) return;
-      if (commit && getEditor()?.contains(cell)) saveObjects();
+      if (commit && getEditor()?.contains(target)) saveObjects();
       else {
         if (axis === 'row') target.style.height = previousStyle;
         else {
@@ -3171,7 +3210,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
   const hasSelection = selectedIds.length > 0 || selectedBoxes.length > 0 || selectedPictures.length > 0;
   const useRibbon = !!textEditor && !!onChangeBackground;
   const pasteViewport = pasteMenu && scrollRef.current?.getBoundingClientRect();
-  const pasteMenuWidth = pasteMenu?.useSystemPaste ? 264 : 148;
+  const pasteMenuWidth = pasteMenu?.useSystemPaste ? 264 : 196;
   const tableTools = tableCell && selectedTable && (
     <TableToolbar cell={tableCell} onChangeCell={(cell) => {
       setTableCell(cell);
@@ -3608,9 +3647,9 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                   {selectedTable && tableBox && tablePlacement && !liveTransform && (
                     <TableResizeHandles table={selectedTable} box={tableBox} placement={tablePlacement}
                       onStart={beginTableResize}
-                      onStep={(cell, axis, delta) => {
-                        const size = tableDimensions(selectedTable, cell);
-                        setTableDimension(selectedTable, cell, axis, (axis === 'column' ? size.width : size.height) + delta);
+                      onStep={(index, axis, delta) => {
+                        const size = dimensionSize(selectedTable, index, axis);
+                        setTableDimension(selectedTable, index, axis, size + delta);
                         saveObjects();
                       }} />
                   )}
@@ -3633,7 +3672,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
               <div
                 ref={pasteTarget}
                 role="textbox"
-                aria-label="Paste image here"
+                aria-label="Paste image or table here"
                 contentEditable
                 inputMode="none"
                 spellCheck={false}
@@ -3641,7 +3680,7 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                 style={{ width: Math.min(pasteMenuWidth, Math.max(0, pasteViewport.width - 8)) }}
                 data-placeholder={navigator.maxTouchPoints > 0 ? 'Touch and hold here, then tap Paste' : 'Press Ctrl+V or ⌘V here'}
                 onBeforeInput={(event) => event.preventDefault()}
-                onPaste={handleImagePaste}
+                onPaste={handleCanvasPaste}
               />
             ) : (
               <button
@@ -3649,10 +3688,10 @@ export const InkCanvas = forwardRef<InkCanvasRef, InkCanvasProps>(({
                 type="button"
                 className="flex items-center gap-2 rounded-lg border border-surface-subtle-light bg-surface-light px-3 py-2 text-sm text-ink-light shadow-floating dark:border-surface-subtle-dark dark:bg-surface-dark dark:text-ink-dark"
                 data-ink-ui="paste-image"
-                onClick={() => void pasteImage()}
-                onPaste={handleImagePaste}
+                onClick={() => void pasteFromClipboard()}
+                onPaste={handleCanvasPaste}
               >
-                <ClipboardPaste size={16} /> Paste image
+                <ClipboardPaste size={16} /> Paste image or table
               </button>
             )}
           </div>

@@ -576,7 +576,7 @@ it.each(['clipboard API', 'iPad system Paste', 'blocked clipboard fallback'])('p
   });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read } });
   const execCommand = vi.fn(() => {
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Paste image here');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Paste image or table here');
     return false;
   });
   Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
@@ -585,7 +585,7 @@ it.each(['clipboard API', 'iPad system Paste', 'blocked clipboard fallback'])('p
       await act(async () => { menu()!.click(); await save; });
     } else {
       await act(async () => menu()!.click());
-      const target = container.querySelector('[aria-label="Paste image here"]')!;
+      const target = container.querySelector('[aria-label="Paste image or table here"]')!;
       expect(target).toBe(document.activeElement);
       const paste = new Event('paste', { bubbles: true, cancelable: true });
       Object.defineProperty(paste, 'clipboardData', {
@@ -1091,4 +1091,50 @@ it('stores a snapped line with constant pressure as one undoable stroke', () => 
   } finally {
     localStorage.removeItem('aura.writing');
   }
+});
+
+it.each(['paper', 'empty text box', 'paste menu'])('pastes a native table via %s then fills its active cell', async (method) => {
+  const editorRef = createRef<TextEditorRef>();
+  const note = { id: 'paste', title: '', content: '', inkStrokes: [], tags: [], color: '', createdAt: 0, updatedAt: 0 };
+  const save = vi.fn();
+  act(() => root.render(<InkCanvas noteId={note.id} strokes={[]} onChangeStrokes={onChangeStrokes}
+    onScribbleToText={() => {}} textEditor={editorRef}
+    textLayer={<TextEditor ref={editorRef} note={note} onChangeContent={save} embedded />} />));
+  function paste(target: Element, html: string, text: string) {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.assign(event, { clipboardData: { getData: (type: string) => type === 'text/html' ? html : text } });
+    act(() => { target.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+  }
+  const html = '<table><tr><td colspan="2">Total</td></tr></table>';
+  if (method === 'paste menu') {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const getType = vi.fn(async () => ({ text: async () => html }));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      read: async () => [{ types: ['image/png', 'text/html'], getType }],
+    } });
+    try {
+      act(() => { container.querySelector('.ink-canvas')!.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: 100, clientY: 130,
+      })); });
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-ink-ui="paste-image"]')!.click(); });
+      expect(getType).toHaveBeenCalledWith('text/html');
+      expect(getType).not.toHaveBeenCalledWith('image/png');
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  } else if (method === 'empty text box') {
+    act(() => { editorRef.current!.insertTextBox({ x: 15, y: 20 }); });
+    paste(container.querySelector('[contenteditable=true]')!, html, 'Total');
+    expect(container.querySelectorAll('[data-note-positioned]')).toHaveLength(1);
+  } else paste(document.body, html, 'Total');
+  const box = container.querySelector<HTMLElement>('[data-note-table]')!;
+  expect(box.querySelector('td')?.colSpan).toBe(2);
+  act(() => editorRef.current!.editBox(box));
+  paste(box.querySelector('td')!, '', '10\t20');
+  expect(container.querySelectorAll('table')).toHaveLength(1);
+  expect(Array.from(box.querySelectorAll('td'), cell => cell.textContent)).toEqual(['10', '20']);
+  expect(save.mock.lastCall?.[0]).toContain('20');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 });

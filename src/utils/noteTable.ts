@@ -10,7 +10,7 @@ function columnIndex(letters: string) {
   return Array.from(letters.toUpperCase()).reduce((value, letter) => value * 26 + letter.charCodeAt(0) - 64, 0) - 1;
 }
 
-function columnName(index: number) {
+export function columnName(index: number) {
   let name = '';
   for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
     name = String.fromCharCode(65 + (value - 1) % 26) + name;
@@ -18,8 +18,100 @@ function columnName(index: number) {
   return name;
 }
 
+type Cell = HTMLTableCellElement;
+type Grid = Cell[][];
+
+// Each covered position points to the same cell, including across row spans.
+export function tableGrid(table: HTMLTableElement): Grid {
+  const grid: Grid = Array.from(table.rows, () => []);
+  let remaining = 100000;
+  Array.from(table.rows).forEach((row, r) => {
+    let c = 0;
+    for (const cell of Array.from(row.cells)) {
+      while (grid[r][c]) c++;
+      const height = Math.min(cell.rowSpan || grid.length, grid.length - r);
+      remaining -= height * cell.colSpan;
+      if (remaining < 0 || c + cell.colSpan > 100000) throw new RangeError('Table is too large');
+      for (let y = r; y < r + height; y++) {
+        for (let x = c; x < c + cell.colSpan; x++) grid[y][x] = cell;
+      }
+      c += cell.colSpan;
+    }
+  });
+  return grid;
+}
+
+export function logicalColumn(cell: Cell) {
+  const table = cell.closest('table');
+  if (!table?.querySelector('[rowspan],[colspan]')) return cell.cellIndex;
+  return tableGrid(table)[(cell.parentElement as HTMLTableRowElement).rowIndex].indexOf(cell);
+}
+
+function blankCell() {
+  const cell = document.createElement('td');
+  cell.append(document.createElement('br'));
+  return cell;
+}
+
+function renderGrid(table: HTMLTableElement, grid: Grid, width: number) {
+  grid.forEach((line, r) => {
+    const cells: Cell[] = [];
+    for (let c = 0; c < width; c++) {
+      const cell = line[c] ??= blankCell();
+      if (line[c - 1] === cell || grid[r - 1]?.[c] === cell) continue;
+      let w = 1, h = 1;
+      while (line[c + w] === cell) w++;
+      while (grid[r + h]?.[c] === cell) h++;
+      if (w > 1) cell.colSpan = w;
+      else cell.removeAttribute('colspan');
+      if (h > 1) cell.rowSpan = h;
+      else cell.removeAttribute('rowspan');
+      cells.push(cell);
+    }
+    table.rows[r].replaceChildren(...cells);
+  });
+  ensureTableColumns(table);
+}
+
+export function pasteTableAt(cell: Cell, source: HTMLTableElement) {
+  const table = cell.closest('table')!;
+  const grid = tableGrid(table);
+  const incoming = tableGrid(source);
+  const top = (cell.parentElement as HTMLTableRowElement).rowIndex;
+  const left = grid[top].indexOf(cell);
+  const width = Math.max(...incoming.map(line => line.length));
+  const columns = ensureTableColumns(table);
+  const total = Math.max(columns.children.length, left + width);
+  if (total * Math.max(grid.length, top + incoming.length) > 100000) return null;
+
+  // Split touched merges. Content outside the pasted rectangle stays at its original anchor.
+  const touched = new Set<Cell>();
+  incoming.forEach((_, r) => grid[top + r]?.slice(left, left + width).forEach(item => touched.add(item)));
+  const seen = new Set<Cell>();
+  grid.forEach(line => line.forEach((item, c) => {
+    if (!touched.has(item)) return;
+    if (seen.has(item)) line[c] = blankCell();
+    seen.add(item);
+  }));
+  const sizes = source.querySelectorAll('col');
+  while (columns.children.length < total) {
+    columns.append(makeColumn(parseInt(sizes[columns.children.length - left]?.style.width) || columnWidth));
+  }
+  incoming.forEach((line, r) => {
+    if (!grid[top + r]) {
+      table.insertRow().style.height = source.rows[r].style.height;
+      grid.push([]);
+    }
+    for (let c = 0; c < width; c++) grid[top + r][left + c] = line[c] ?? blankCell();
+  });
+  renderGrid(table, grid, total);
+  recalculateTable(table);
+  return grid[top][left];
+}
+
+
 export function cellName(cell: HTMLTableCellElement) {
-  return columnName(cell.cellIndex) + ((cell.parentElement as HTMLTableRowElement).rowIndex + 1);
+  return columnName(logicalColumn(cell)) + ((cell.parentElement as HTMLTableRowElement).rowIndex + 1);
 }
 
 function makeColumn(width = columnWidth) {
@@ -45,7 +137,7 @@ export function ensureTableColumns(table: HTMLTableElement) {
     columns = document.createElement('colgroup');
     table.prepend(columns);
   }
-  const count = Math.max(1, ...Array.from(table.rows, (row) => row.cells.length));
+  const count = Math.max(1, ...tableGrid(table).map(line => line.length));
   while (columns.children.length < count) columns.append(makeColumn());
   fitTable(table, columns);
   return columns;
@@ -57,26 +149,39 @@ function fitTable(table: HTMLTableElement, columns: HTMLTableColElement) {
   table.style.width = `${width}px`;
 }
 
+export function dimensionTarget(table: HTMLTableElement, index: number, axis: 'row' | 'column') {
+  return axis === 'row' ? table.rows[index] : table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col')[index];
+}
+
+export function dimensionSize(table: HTMLTableElement, index: number, axis: 'row' | 'column') {
+  const target = dimensionTarget(table, index, axis);
+  return axis === 'row' ? parseInt(target?.style.height) || target?.offsetHeight || rowHeight
+    : parseInt(target?.style.width) || columnWidth;
+}
+
 export function tableDimensions(table: HTMLTableElement, cell: HTMLTableCellElement) {
-  const column = table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col')[cell.cellIndex];
   return {
-    width: parseInt(column?.style.width ?? '', 10) || columnWidth,
-    height: parseInt((cell.parentElement as HTMLElement).style.height, 10) || (cell.parentElement as HTMLElement).offsetHeight || rowHeight,
+    width: dimensionSize(table, logicalColumn(cell), 'column'),
+    height: dimensionSize(table, (cell.parentElement as HTMLTableRowElement).rowIndex, 'row'),
   };
 }
 
-export function setTableDimension(table: HTMLTableElement, cell: HTMLTableCellElement, axis: 'row' | 'column', size: number) {
+export function setTableDimension(table: HTMLTableElement, cell: HTMLTableCellElement | number, axis: 'row' | 'column', size: number) {
   if (!Number.isFinite(size)) return;
+  const index = typeof cell === 'number' ? cell : axis === 'row'
+    ? (cell.parentElement as HTMLTableRowElement).rowIndex : logicalColumn(cell);
   const pixels = `${Math.max(24, Math.min(1200, Math.round(size)))}px`;
-  if (axis === 'row') (cell.parentElement as HTMLElement).style.height = pixels;
+  if (axis === 'row') table.rows[index].style.height = pixels;
   else {
     const columns = ensureTableColumns(table);
-    (columns.children[cell.cellIndex] as HTMLElement).style.width = pixels;
+    (columns.children[index] as HTMLElement).style.width = pixels;
     fitTable(table, columns);
   }
 }
 
 export function recalculateTable(table: HTMLTableElement) {
+  if (!table.querySelector("[data-cell-formula]")) return;
+  const grid = tableGrid(table);
   const values = new Map<HTMLTableCellElement, number>();
   const visiting = new Set<HTMLTableCellElement>();
 
@@ -91,7 +196,7 @@ export function recalculateTable(table: HTMLTableElement) {
     let result = 0;
     for (const token of formula.toUpperCase().matchAll(/([=+-]) *(?:([A-Z]{1,3})(\d+)|(#REF!))/g)) {
       const [, operator, column, row] = token;
-      const other = row ? table.rows[Number(row) - 1]?.cells[columnIndex(column)] : undefined;
+      const other = row ? grid[Number(row) - 1]?.[columnIndex(column)] : undefined;
       if (!other) {
         result = NaN;
         break;
@@ -126,25 +231,33 @@ export function changeTableShape(
   const row = cell.parentElement as HTMLTableRowElement;
   const columns = ensureTableColumns(table);
   const rowIndex = row.rowIndex;
-  const colIndex = cell.cellIndex;
-  const index = (axis === 'row' ? rowIndex : colIndex) + (action === 'add' ? 1 : 0);
-  const count = axis === 'row' ? table.rows.length : columns.children.length;
+  const grid = tableGrid(table);
+  const colIndex = grid[rowIndex].indexOf(cell);
+  const vertical = axis === 'row';
+  const index = (vertical ? rowIndex : colIndex) + (action === 'add' ? (vertical ? cell.rowSpan : cell.colSpan) : 0);
+  const count = vertical ? table.rows.length : columns.children.length;
   if (action === 'remove' && count <= 1) return cell;
+  if (action === 'add' && (grid.length + Number(vertical)) * (columns.children.length + Number(!vertical)) > 100000) return cell;
 
-  if (axis === 'row') {
-    if (action === 'remove') table.deleteRow(index);
-    else {
-      const parent = row.parentElement as HTMLTableSectionElement;
-      const added = parent.insertRow(row.sectionRowIndex + 1);
-      for (let i = 0; i < columns.children.length; i++) added.insertCell().append(document.createElement('br'));
+  if (vertical) {
+    if (action === 'remove') {
+      table.deleteRow(index);
+      grid.splice(index, 1);
+    } else {
+      table.insertRow(index);
+      grid.splice(index, 0, Array.from(columns.children, (_, c) => {
+        const above = grid[index - 1][c];
+        return above && above === grid[index]?.[c] ? above : blankCell();
+      }));
     }
   } else if (action === 'remove') {
     columns.children[index]?.remove();
-    Array.from(table.rows).forEach((item) => { if (item.cells[index]) item.deleteCell(index); });
+    grid.forEach(line => line.splice(index, 1));
   } else {
     columns.insertBefore(makeColumn(), columns.children[index] ?? null);
-    Array.from(table.rows).forEach((item) => item.insertCell(Math.min(index, item.cells.length)).append(document.createElement('br')));
+    grid.forEach(line => line.splice(index, 0, line[index] && line[index] === line[index - 1] ? line[index] : blankCell()));
   }
+  renderGrid(table, grid, columns.children.length);
 
   table.querySelectorAll<HTMLTableCellElement>('[data-cell-formula]').forEach((item) => {
     item.dataset.cellFormula = item.dataset.cellFormula!.replace(referencePattern, (reference, column: string, number: string) => {
@@ -159,6 +272,5 @@ export function changeTableShape(
   });
   fitTable(table, columns);
   recalculateTable(table);
-  const nextRow = table.rows[Math.min(axis === 'row' ? index : rowIndex, table.rows.length - 1)];
-  return nextRow?.cells[Math.min(axis === 'column' ? index : colIndex, nextRow.cells.length - 1)] ?? null;
+  return grid[Math.min(vertical ? index : rowIndex, grid.length - 1)]?.[Math.min(vertical ? colIndex : index, columns.children.length - 1)] ?? null;
 }

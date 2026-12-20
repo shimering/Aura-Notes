@@ -35,7 +35,7 @@ export function TableToolbar({ cell, onChangeCell, onSave }: TableToolbarProps) 
       <button type="button" onClick={() => changeShape('row', 'add')}>Add row</button>
       <button type="button" onClick={() => changeShape('row', 'remove')} disabled={table.rows.length <= 1}>Remove row</button>
       <button type="button" onClick={() => changeShape('column', 'add')}>Add column</button>
-      <button type="button" onClick={() => changeShape('column', 'remove')} disabled={table.rows[0].cells.length <= 1}>Remove column</button>
+      <button type="button" onClick={() => changeShape('column', 'remove')} disabled={table.querySelectorAll('col').length <= 1}>Remove column</button>
       <form ref={sizeForm} onSubmit={(event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);

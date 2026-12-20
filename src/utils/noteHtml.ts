@@ -26,6 +26,17 @@ const formattingStyles = {
   'text-decoration': decorationValue,
   'text-decoration-line': decorationValue,
 };
+const cellStyles = {
+  ...formattingStyles,
+  'vertical-align': /^(top|middle|bottom|baseline)$/,
+  direction: /^(rtl|ltr)$/,
+  ...Object.fromEntries(['top', 'right', 'bottom', 'left'].flatMap(side => [
+    [`border-${side}-color`, colorValue],
+    [`border-${side}-style`, /^(none|solid|dashed|dotted|double|hidden)$/],
+    [`border-${side}-width`, /^(thin|medium|thick|\d{1,2}(?:\.\d+)?(?:px|pt))$/],
+    [`padding-${side}`, /^\d{1,2}(?:\.\d+)?(?:px|pt)$/],
+  ])),
+};
 const positionStyles = {
   left: /^-?\d{1,5}px$/,
   top: /^-?\d{1,5}px$/,
@@ -70,6 +81,8 @@ export function sanitizeNoteHtml(html: string): string {
           || (['P', 'DIV'].includes(node.nodeName) && node.getAttribute('data-note-positioned') === 'true')
           || (node.nodeName === 'A' && node.hasAttribute('download') && pdfData.test(node.getAttribute('href') ?? '')))
           && /^[A-Za-z0-9_-]{6,64}$/.test(attribute.attrValue);
+      } else if (['colspan', 'rowspan'].includes(attribute.attrName)) {
+        attribute.keepAttr = ['TD', 'TH'].includes(node.nodeName) && /^[1-9]\d{0,2}$/.test(attribute.attrValue);
       } else if (attribute.attrName === 'data-cell-formula') {
         attribute.keepAttr = ['TD', 'TH'].includes(node.nodeName) && cellFormula.test(attribute.attrValue);
       } else if (attribute.attrName === 'style') {
@@ -79,6 +92,7 @@ export function sanitizeNoteHtml(html: string): string {
           : node.getAttribute('data-note-positioned') === 'true' && ['P', 'DIV'].includes(node.nodeName)
             ? { ...formattingStyles, ...pictureStyles, 'min-height': pictureStyles.width, scale: /^(?:[1-9]\d{0,5}(?:\.\d{1,6})?|0\.\d{0,5}[1-9]\d{0,5})$/ }
             : ['COL', 'TABLE'].includes(node.nodeName) ? { width: /^[1-9]\d{0,5}px$/ }
+            : ['TD', 'TH'].includes(node.nodeName) ? cellStyles
             : node.nodeName === 'TR' ? { height: pictureStyles.width } : formattingStyles;
         attribute.attrValue = Object.entries(styles).flatMap(([property, allowed]) => {
           const value = css.getPropertyValue(property);
@@ -97,7 +111,7 @@ export function sanitizeNoteHtml(html: string): string {
       ALLOWED_TAGS: tags,
       ALLOWED_ATTR: ['style', 'color', 'start', 'reversed', 'value', 'align', 'size', 'face',
         'src', 'alt', 'href', 'download', 'data-picture-wrap', 'data-picture-layer', 'data-note-positioned', 'data-note-table',
-        'data-note-id', 'data-cell-formula'],
+        'data-note-id', 'data-cell-formula', 'colspan', 'rowspan'],
       ADD_DATA_URI_TAGS: ['a'],
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
