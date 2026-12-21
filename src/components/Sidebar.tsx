@@ -6,7 +6,6 @@ import {
   Search,
   Pin,
   Trash2,
-  PenTool as PenIcon,
   Tag,
   FileDown,
   Settings,
@@ -959,9 +958,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Sidebar Header */}
           <div className="notes-list-heading p-4 border-b border-surface-subtle-light dark:border-surface-subtle-dark flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className={`w-8 h-8 rounded-xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-pink-500 ${isDrawer ? 'hidden' : 'flex'} items-center justify-center text-white shadow-sm`}>
-                <PenIcon className="w-4 h-4" />
-              </div>
+              <img
+                src="/pwa-192x192.png"
+                alt=""
+                aria-hidden="true"
+                className={`w-8 h-8 rounded-xl shadow-sm object-cover flex-shrink-0 ${isDrawer ? 'hidden' : 'block'}`}
+              />
               <div>
                 <h2 className="font-semibold text-base tracking-tight text-ink-light dark:text-ink-dark">
                   Aura Notes
