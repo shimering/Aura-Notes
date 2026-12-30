@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Stylized notepad sheet -->
+    <path
+        android:fillColor="#1e1e24"
+        android:strokeColor="#2d2d38"
+        android:strokeWidth="4"
+        android:pathData="M168,128 L344,128 A28,28 0 0 1 372,156 L372,356 A28,28 0 0 1 344,384 L168,384 A28,28 0 0 1 140,356 L140,156 A28,28 0 0 1 168,128 Z" />
+    <!-- Accent stroke ribbon -->
+    <path
+        android:pathData="M172,202 Q232,172 302,208 T344,264"
+        android:strokeWidth="16"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="172"
+                android:startY="180"
+                android:endX="344"
+                android:endY="264"
+                android:type="linear">
+                <item android:offset="0" android:color="#4f46e5" />
+                <item android:offset="0.5" android:color="#7c3aed" />
+                <item android:offset="1" android:color="#ec4899" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Stylus nib -->
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M312,232 L354,274 L286,342 L254,346 L258,314 Z" />
+    <path
+        android:strokeColor="#7c3aed"
+        android:strokeWidth="4"
+        android:pathData="M300,244 L342,286" />
+    <path
+        android:fillColor="#ec4899"
+        android:pathData="M262,338 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- Text lines -->
+    <path android:fillColor="#3b3b4f" android:pathData="M172,280 L236,280 A4,4 0 0 1 236,288 L172,288 A4,4 0 0 1 172,280 Z" />
+    <path android:fillColor="#3b3b4f" android:pathData="M172,306 L220,306 A4,4 0 0 1 220,314 L172,314 A4,4 0 0 1 172,306 Z" />
+    <path android:fillColor="#3b3b4f" android:pathData="M172,332 L228,332 A4,4 0 0 1 228,340 L172,340 A4,4 0 0 1 172,332 Z" />
+</vector>

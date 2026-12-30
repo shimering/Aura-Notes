@@ -32,3 +32,15 @@ dist-ssr
 
 # Dev server session markers
 *.pid
+
+# Android native app
+android/local.properties
+android/keystore.properties
+android/signing/
+android/**/*.jks
+android/**/*.keystore
+android/.gradle/
+android/**/build/
+android/.kotlin/
+android/*.iml
+android/.idea/
