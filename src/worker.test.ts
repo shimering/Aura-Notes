@@ -3,7 +3,10 @@ import worker from './worker';
 
 const authState = vi.hoisted(() => ({
   configured: true,
+  googleEnabled: false,
   user: { id: 'current-account' } as { id: string } | null,
+  sessionToken: 'sess-token-xyz' as string | null,
+  handler: vi.fn(),
 }));
 
 vi.mock('./auth', () => ({
@@ -12,11 +15,17 @@ vi.mock('./auth', () => ({
       ? {
           auth: {
             api: {
-              getSession: async () => (authState.user ? { user: authState.user } : null),
+              getSession: async () =>
+                authState.user
+                  ? {
+                      user: authState.user,
+                      session: authState.sessionToken ? { token: authState.sessionToken } : undefined,
+                    }
+                  : null,
             },
-            handler: vi.fn(),
+            handler: authState.handler,
           },
-          googleEnabled: false,
+          googleEnabled: authState.googleEnabled,
         }
       : null,
 }));
@@ -551,5 +560,57 @@ describe('binary media api', () => {
     authState.user = null;
     const unauthRes = await worker.fetch(request(`/api/media/${MEDIA_ID}`), env);
     expect(unauthRes.status).toBe(401);
+  });
+});
+
+describe('native Android Google OAuth handoff', () => {
+  beforeEach(() => {
+    authState.configured = true;
+    authState.googleEnabled = true;
+    authState.user = { id: 'current-account' };
+    authState.sessionToken = 'sess-token-xyz';
+    authState.handler.mockReset();
+  });
+
+  it('starts Google OAuth with 302 redirect and forwards aura.state Set-Cookie', async () => {
+    authState.handler.mockResolvedValue(
+      new Response(JSON.stringify({ url: 'https://accounts.google.com/o/oauth2/v2/auth?state=abc' }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Set-Cookie': '__Secure-aura.state=abc.sig; Path=/; HttpOnly; Secure; SameSite=Lax',
+        },
+      })
+    );
+
+    const res = await worker.fetch(
+      request('/api/auth/native/google', { headers: { 'cf-connecting-ip': '1.2.3.4' } }),
+      makeEnv()
+    );
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('https://accounts.google.com/o/oauth2/v2/auth?state=abc');
+    expect(res.headers.get('set-cookie')).toContain('__Secure-aura.state=abc.sig');
+    expect(authState.handler).toHaveBeenCalledTimes(1);
+    const forwardedReq = authState.handler.mock.calls[0][0] as Request;
+    expect(forwardedReq.method).toBe('POST');
+    expect(await forwardedReq.json()).toEqual({
+      provider: 'google',
+      callbackURL: `${ORIGIN}/api/auth/native/complete`,
+    });
+  });
+
+  it('redirects signed-in native callback to auranotes://auth-callback#token=...', async () => {
+    const res = await worker.fetch(request('/api/auth/native/complete'), makeEnv());
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('auranotes://auth-callback#token=sess-token-xyz');
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('returns 401 when /api/auth/native/complete has no active session', async () => {
+    authState.user = null;
+    const res = await worker.fetch(request('/api/auth/native/complete'), makeEnv());
+    expect(res.status).toBe(401);
   });
 });

@@ -1,4 +1,5 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { bearer } from 'better-auth/plugins';
 
 /**
  * Self-hosted Better Auth instance for the Worker.
@@ -77,6 +78,7 @@ export function getAuth(env: AuthEnv, requestOrigin: string): AuthConfig | null 
     secret,
     database: env.DB as never,
     trustedOrigins,
+    plugins: [bearer()],
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,

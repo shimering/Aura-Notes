@@ -706,6 +706,87 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 
     // Better Auth serves /api/auth/*: sign-up, sign-in, OAuth callbacks and
     // session cookies. It must run before static assets (run_worker_first).
+    if (url.pathname === '/api/auth/native/google' && request.method === 'GET') {
+      const origin = requestOrigin(request);
+      const config = getAuth(env, origin);
+      if (!config || !config.googleEnabled) {
+        return jsonResponse(
+          { error: 'Google sign-in is not configured', code: 'google_not_configured' },
+          503,
+          NO_STORE
+        );
+      }
+      const subHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Referer: `${origin}/`,
+      };
+      const clientIp = request.headers.get('cf-connecting-ip');
+      if (clientIp) subHeaders['cf-connecting-ip'] = clientIp;
+      const ua = request.headers.get('user-agent');
+      if (ua) subHeaders['user-agent'] = ua;
+
+      const subReq = new Request(`${origin}/api/auth/sign-in/social`, {
+        method: 'POST',
+        headers: subHeaders,
+        body: JSON.stringify({
+          provider: 'google',
+          callbackURL: `${origin}/api/auth/native/complete`,
+        }),
+      });
+      const subRes = await config.auth.handler(subReq);
+      const headers = new Headers(NO_STORE);
+      const setCookies = (subRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+      if (setCookies.length > 0) {
+        for (const cookie of setCookies) headers.append('Set-Cookie', cookie);
+      } else {
+        const single = subRes.headers.get('set-cookie');
+        if (single) headers.set('Set-Cookie', single);
+      }
+      let targetUrl = subRes.headers.get('location') || '';
+      if (!targetUrl) {
+        const body = await subRes.json().catch(() => null) as { url?: string } | null;
+        targetUrl = body?.url || '';
+      }
+      if (!targetUrl) {
+        return jsonResponse(
+          { error: 'Could not start Google sign-in', code: 'google_start_failed' },
+          502,
+          NO_STORE
+        );
+      }
+      headers.set('Location', targetUrl);
+      return new Response(null, { status: 302, headers });
+    }
+
+    if (url.pathname === '/api/auth/native/complete' && request.method === 'GET') {
+      const origin = requestOrigin(request);
+      const config = getAuth(env, origin);
+      if (!config) {
+        return jsonResponse({ error: 'Account sign-in is not configured yet' }, 503, NO_STORE);
+      }
+      const sessionRes = await config.auth.api.getSession({ headers: request.headers }).catch(() => null);
+      const token = sessionRes?.session?.token;
+      if (!token || typeof token !== 'string') {
+        const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aura Notes Sign-In</title></head><body style="font-family:system-ui,sans-serif;padding:32px;background:#faf8f4;color:#27241f;text-align:center"><h2>Sign-in did not complete</h2><p>Return to the Aura Notes app and try again.</p></body></html>`;
+        return new Response(html, {
+          status: 401,
+          headers: { ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }
+        });
+      }
+      // RFC 8252 native redirect: Chrome Custom Tabs intercepts HTTP 302 to
+      // custom URI schemes immediately and returns the token to MainActivity.
+      const deepLink = `auranotes://auth-callback#token=${encodeURIComponent(token)}`;
+      return new Response(null, {
+        status: 302,
+        headers: {
+          ...NO_STORE,
+          'Referrer-Policy': 'no-referrer',
+          Location: deepLink,
+        },
+      });
+    }
+
     if (url.pathname === '/api/auth' || url.pathname.startsWith('/api/auth/')) {
       const config = getAuth(env, requestOrigin(request));
       if (!config) {
