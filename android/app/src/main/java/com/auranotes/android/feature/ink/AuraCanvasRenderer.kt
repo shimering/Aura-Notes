@@ -52,7 +52,12 @@ data class RenderScene(
     val selectedStrokeIds: Set<String> = emptySet(),
     val selectedArrowId: String? = null,
     val selectionTransform: InkTransform? = null,
-    val pdfImageDataUri: String? = null
+    val pdfImageDataUri: String? = null,
+    /**
+     * When non-null, [drawScene] only draws ink strokes and arrows with `rank < maxRankExclusive`
+     * so higher-ranked ink/arrows can be interleaved above positioned [PageObject]s in Compose.
+     */
+    val maxRankExclusive: Int? = null
 )
 
 data class HoverCursorUi(
@@ -257,11 +262,17 @@ class AuraCanvasRenderer {
         val liftDarkInk = scene.isDark && scene.isTablet && scene.pageColor.isNullOrBlank()
         val ranks = SelectionAndArrowsMath.layerRanks(scene.layerOrder)
         val xform = scene.selectionTransform?.takeIf { !it.isIdentity }
+        val maxRank = scene.maxRankExclusive
 
-        val sortedStrokes = if (ranks.isEmpty()) {
-            scene.strokes.sortedBy { if (it.layer == StrokeLayer.BACK) -10 else 30 }
+        val filteredStrokes = if (maxRank == null) {
+            scene.strokes
         } else {
-            scene.strokes.sortedBy { SelectionAndArrowsMath.inkRank(it, ranks) }
+            scene.strokes.filter { SelectionAndArrowsMath.inkRank(it, ranks) < maxRank }
+        }
+        val sortedStrokes = if (ranks.isEmpty()) {
+            filteredStrokes.sortedBy { if (it.layer == StrokeLayer.BACK) -10 else 30 }
+        } else {
+            filteredStrokes.sortedBy { SelectionAndArrowsMath.inkRank(it, ranks) }
         }
 
         for (i in sortedStrokes.indices) {
@@ -274,11 +285,16 @@ class AuraCanvasRenderer {
             drawFullStroke(canvas, s, liftDarkInk)
         }
 
-        if (scene.arrows.isNotEmpty()) {
+        val filteredArrows = if (maxRank == null) {
+            scene.arrows
+        } else {
+            scene.arrows.filter { SelectionAndArrowsMath.arrowRank(it.id, ranks) < maxRank }
+        }
+        if (filteredArrows.isNotEmpty()) {
             val sortedArrows = if (ranks.isEmpty()) {
-                scene.arrows
+                filteredArrows
             } else {
-                scene.arrows.sortedBy { SelectionAndArrowsMath.arrowRank(it.id, ranks) }
+                filteredArrows.sortedBy { SelectionAndArrowsMath.arrowRank(it.id, ranks) }
             }
             for (arrow in sortedArrows) {
                 drawArrow(
@@ -324,6 +340,67 @@ class AuraCanvasRenderer {
         }
 
         drawFullStroke(canvas, stroke, liftDarkInk)
+        canvas.restore()
+    }
+
+    /**
+     * Draws a contiguous z-ordered batch of ink strokes and arrows interleaved between or above
+     * positioned [PageObject]s, using the exact same camera transform and paper clip as [drawScene].
+     */
+    fun drawInterleavedInkAndArrows(
+        canvas: Canvas,
+        camera: PageCamera,
+        pageLayout: PageLayout,
+        pageWidth: Float,
+        pageHeight: Float,
+        isDark: Boolean,
+        isTablet: Boolean,
+        pageColor: String?,
+        strokes: List<Stroke>,
+        arrows: List<NoteArrow>,
+        arrowTargets: List<ArrowTarget>,
+        selectedStrokeIds: Set<String>,
+        selectedArrowId: String?,
+        selectionTransform: InkTransform?
+    ) {
+        if (strokes.isEmpty() && arrows.isEmpty()) return
+        val isCanvas = pageLayout == PageLayout.CANVAS
+        val sheetCorner = if (isTablet) 10f else 2f
+        val liftDarkInk = isDark && isTablet && pageColor.isNullOrBlank()
+        val xform = selectionTransform?.takeIf { !it.isIdentity }
+
+        canvas.save()
+        canvas.translate(camera.panX, camera.panY)
+        canvas.scale(camera.zoom, camera.zoom)
+
+        if (!isCanvas) {
+            reusableRect.set(0f, 0f, pageWidth, pageHeight)
+            paperClipPath.reset()
+            paperClipPath.addRoundRect(reusableRect, sheetCorner, sheetCorner, Path.Direction.CW)
+            canvas.clipPath(paperClipPath)
+        }
+
+        for (i in strokes.indices) {
+            val raw = strokes[i]
+            val s = if (xform != null && raw.id in selectedStrokeIds) {
+                SelectionAndArrowsMath.transformStroke(raw, xform)
+            } else {
+                raw
+            }
+            drawFullStroke(canvas, s, liftDarkInk)
+        }
+
+        for (i in arrows.indices) {
+            val arrow = arrows[i]
+            drawArrow(
+                canvas = canvas,
+                arrow = arrow,
+                targets = arrowTargets,
+                liftDarkInk = liftDarkInk,
+                isSelected = arrow.id == selectedArrowId
+            )
+        }
+
         canvas.restore()
     }
 

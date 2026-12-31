@@ -1210,15 +1210,23 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         return SelectionAndArrowsMath.editorOrigin(layout, pw.toDouble(), isTablet)
     }
 
-    fun addTextBox(at: PagePoint? = null) {
+    private var lastTapTargetKey: String? = null
+    private var lastTapTimeMs: Long = 0L
+    private var lastTapScreenX: Float = 0f
+    private var lastTapScreenY: Float = 0f
+    private var toolBeforeQuickTextEdit: PenTool? = null
+    private var tabBeforeQuickTextEdit: RibbonTab? = null
+
+    fun addTextBox(at: PagePoint? = null, restoreToolAfterEdit: Boolean = false) {
         val note = currentNote() ?: return
-        val idx = _uiState.value.currentPageIndex
+        val st = _uiState.value
+        val idx = st.currentPageIndex
         val page = note.pageAt(idx)
         val (pw, ph) = AuraStrokeMath.getPageDimensions(page.pageLayout ?: PageLayout.PORTRAIT, page.inkStrokes)
         val origin = editorOriginFor(page)
         val boxW = min(320.0, pw.toDouble() - 96.0).coerceAtLeast(180.0)
         val rawX = at?.let { it.x - origin.x } ?: ((pw.toDouble() - origin.x * 2.0 - boxW) * 0.5)
-        val rawY = at?.let { it.y - origin.y } ?: (80.0 + (NoteHtmlCodec.parse(page.content).size % 5) * 44.0)
+        val rawY = at?.let { it.y - origin.y - 16.0 } ?: (80.0 + (NoteHtmlCodec.parse(page.content).size % 5) * 44.0)
         val x = rawX.coerceIn(0.0, max(0.0, pw.toDouble() - origin.x - boxW))
         val y = rawY.coerceIn(0.0, max(0.0, ph.toDouble() - origin.y - 80.0))
         val newBox = TextBoxObject(
@@ -1229,6 +1237,13 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             height = 56.0,
             innerHtml = ""
         )
+        if (restoreToolAfterEdit && st.activeTool.isDrawingTool) {
+            toolBeforeQuickTextEdit = st.activeTool
+            tabBeforeQuickTextEdit = st.activeTab
+        } else {
+            toolBeforeQuickTextEdit = null
+            tabBeforeQuickTextEdit = null
+        }
         updateCurrentPageObjects { it + newBox }
         _uiState.update {
             it.copy(
@@ -1237,13 +1252,23 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedObjectIds = setOf(newBox.id),
                 selectedStrokeIds = emptySet(),
                 selectedArrowId = null,
+                activeTableSelection = null,
+                tableRangeSelectMode = false,
                 editingTextBoxId = newBox.id,
                 arrowCreateKind = null
             )
         }
     }
 
-    fun startEditingTextBox(id: String) {
+    fun startEditingTextBox(id: String, restoreToolAfterEdit: Boolean = false) {
+        val st = _uiState.value
+        if (restoreToolAfterEdit && st.activeTool.isDrawingTool) {
+            toolBeforeQuickTextEdit = st.activeTool
+            tabBeforeQuickTextEdit = st.activeTab
+        } else if (!restoreToolAfterEdit) {
+            toolBeforeQuickTextEdit = null
+            tabBeforeQuickTextEdit = null
+        }
         _uiState.update {
             it.copy(
                 activeTab = RibbonTab.TYPE,
@@ -1251,6 +1276,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedObjectIds = setOf(id),
                 selectedStrokeIds = emptySet(),
                 selectedArrowId = null,
+                activeTableSelection = null,
+                tableRangeSelectMode = false,
                 editingTextBoxId = id,
                 selectionTransform = null,
                 arrowCreateKind = null
@@ -1279,20 +1306,78 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun finishEditingTextBox() {
         val editingId = _uiState.value.editingTextBoxId ?: return
+        val restoreTool = toolBeforeQuickTextEdit
+        val restoreTab = tabBeforeQuickTextEdit
+        toolBeforeQuickTextEdit = null
+        tabBeforeQuickTextEdit = null
+
         // Clean up empty untouched text boxes
+        var removed = false
         val page = currentPage()
         if (page != null) {
             val objs = NoteHtmlCodec.parse(page.content)
             val target = objs.firstOrNull { it.id == editingId } as? TextBoxObject
             if (target != null && NoteHtmlCodec.extractPlainText(target.innerHtml).isBlank()) {
                 updateCurrentPageObjects { list -> list.filterNot { it.id == editingId } }
-                _uiState.update {
-                    it.copy(editingTextBoxId = null, selectedObjectIds = it.selectedObjectIds - editingId)
-                }
-                return
+                removed = true
             }
         }
-        _uiState.update { it.copy(editingTextBoxId = null) }
+        _uiState.update {
+            it.copy(
+                editingTextBoxId = null,
+                selectedObjectIds = if (removed) it.selectedObjectIds - editingId else it.selectedObjectIds,
+                activeTool = restoreTool ?: it.activeTool,
+                activeTab = restoreTab ?: it.activeTab
+            )
+        }
+    }
+
+    fun finishTableCellEditing() {
+        val sel = _uiState.value.activeTableSelection ?: return
+        _uiState.update {
+            it.copy(
+                selectedObjectIds = setOf(sel.tableId),
+                activeTableSelection = null,
+                tableRangeSelectMode = false
+            )
+        }
+    }
+
+    fun onStylusDrawStarted(dismissKeyboard: () -> Unit = {}) {
+        val st = _uiState.value
+        if (st.editingTextBoxId != null) {
+            dismissKeyboard()
+            finishEditingTextBox()
+        }
+        if (st.selectedObjectIds.isNotEmpty() ||
+            st.selectedStrokeIds.isNotEmpty() ||
+            st.selectedArrowId != null ||
+            st.activeTableSelection != null
+        ) {
+            clearSelection()
+        }
+    }
+
+    fun onStylusSwitchToDraw(dismissKeyboard: () -> Unit = {}) {
+        if (_uiState.value.editingTextBoxId != null) {
+            dismissKeyboard()
+            finishEditingTextBox()
+        }
+        toolBeforeQuickTextEdit = null
+        tabBeforeQuickTextEdit = null
+        _uiState.update {
+            val targetTool = if (it.lastWritingTool.isWritingTool) it.lastWritingTool else PenTool.FOUNTAIN
+            it.copy(
+                activeTab = RibbonTab.DRAW,
+                activeTool = targetTool,
+                selectedObjectIds = emptySet(),
+                selectedStrokeIds = emptySet(),
+                selectedArrowId = null,
+                activeTableSelection = null,
+                tableRangeSelectMode = false,
+                selectionTransform = null
+            )
+        }
     }
 
     fun addPicture(dataUri: String, naturalW: Int, naturalH: Int) {
@@ -1335,10 +1420,205 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedStrokeIds = emptySet(),
                 selectedArrowId = null,
                 editingTextBoxId = null,
+                activeTableSelection = null,
+                tableRangeSelectMode = false,
                 selectionTransform = null,
                 arrowCreateKind = null
             )
         }
+    }
+
+    private fun hitTestObject(
+        objs: List<PageObject>,
+        origin: PagePoint,
+        ranks: Map<String, Int>,
+        point: PagePoint,
+        slop: Double
+    ): PageObject? {
+        val sorted = objs.sortedBy { obj ->
+            SelectionAndArrowsMath.objectRank(obj.id, (obj as? PictureObject)?.layer, ranks)
+        }
+        return sorted.lastOrNull { obj ->
+            val ox = origin.x + obj.x
+            val oy = origin.y + obj.y
+            val dx = point.x - ox
+            val dy = point.y - oy
+            val rad = Math.toRadians(-obj.rotationDeg)
+            val c = kotlin.math.cos(rad)
+            val s = kotlin.math.sin(rad)
+            val lx = dx * c - dy * s
+            val ly = dx * s + dy * c
+            val w = obj.width * obj.scale
+            val h = obj.height * obj.scale
+            lx >= -slop && lx <= w + slop && ly >= -slop && ly <= h + slop
+        }
+    }
+
+    private fun tableCellAtPoint(table: NoteTableObject, origin: PagePoint, point: PagePoint): CellCoord {
+        val ox = origin.x + table.x
+        val oy = origin.y + table.y
+        val dx = point.x - ox
+        val dy = point.y - oy
+        val rad = Math.toRadians(-table.rotationDeg)
+        val c = kotlin.math.cos(rad)
+        val s = kotlin.math.sin(rad)
+        val lx = (dx * c - dy * s) / table.scale.coerceAtLeast(0.1)
+        val ly = (dx * s + dy * c) / table.scale.coerceAtLeast(0.1)
+        var accX = 0.0
+        var col = table.colCount - 1
+        for (i in table.colWidths.indices) {
+            accX += table.colWidths[i]
+            if (lx <= accX) {
+                col = i
+                break
+            }
+        }
+        var accY = 0.0
+        var row = table.rowCount - 1
+        for (i in table.rowHeights.indices) {
+            accY += table.rowHeights[i]
+            if (ly <= accY) {
+                row = i
+                break
+            }
+        }
+        return CellCoord(row.coerceIn(0, (table.rowCount - 1).coerceAtLeast(0)), col.coerceIn(0, (table.colCount - 1).coerceAtLeast(0)))
+    }
+
+    /**
+     * Web-parity unified finger tap / double-tap handler (active in Draw mode when `stylusOnly == true`,
+     * and in Type mode):
+     * - Single tap on TextBox / Picture / Table / Arrow / Ink -> selects the element (without leaving Draw mode).
+     * - Double tap on TextBox -> begins typing inside it.
+     * - Double tap on Table -> begins cell editing at the tapped cell.
+     * - Single tap on blank paper -> finishes editing / clears selection.
+     * - Double tap on blank paper -> creates a new TextBox at the tapped point and begins typing!
+     */
+    fun onPageFingerTap(
+        point: PagePoint,
+        screenX: Float,
+        screenY: Float,
+        dismissKeyboard: () -> Unit = {}
+    ) {
+        val page = currentPage() ?: return
+        val st = _uiState.value
+        val objs = currentObjectsWithMeasuredHeights(page)
+        val origin = editorOriginFor(page)
+        val ranks = SelectionAndArrowsMath.layerRanks(page.layerOrder)
+        val zoom = st.camera.zoom.toDouble().coerceAtLeast(0.25)
+        val objSlop = (8.0 / zoom).coerceIn(4.0, 20.0)
+        val inkTol = (14.0 / zoom).coerceIn(10.0, 28.0)
+
+        val now = System.currentTimeMillis()
+        fun isDoubleTapFor(key: String): Boolean {
+            return lastTapTargetKey == key &&
+                (now - lastTapTimeMs) <= 420L &&
+                kotlin.math.hypot((screenX - lastTapScreenX).toDouble(), (screenY - lastTapScreenY).toDouble()) <= 120.0
+        }
+        fun recordTap(key: String?) {
+            lastTapTargetKey = key
+            lastTapTimeMs = now
+            lastTapScreenX = screenX
+            lastTapScreenY = screenY
+        }
+
+        val hitObj = hitTestObject(objs, origin, ranks, point, objSlop)
+
+        // If actively editing a text box, tapping outside finishes editing first
+        if (st.editingTextBoxId != null) {
+            if (hitObj?.id == st.editingTextBoxId) return
+            dismissKeyboard()
+            finishEditingTextBox()
+            if (hitObj == null) {
+                clearSelection()
+                recordTap("__blank__")
+                return
+            }
+        }
+
+        // If actively editing a table, tapping outside exits cell editing
+        if (st.activeTableSelection != null && hitObj?.id != st.activeTableSelection.tableId) {
+            _uiState.update { it.copy(activeTableSelection = null, tableRangeSelectMode = false) }
+        }
+
+        val targets = objs.map {
+            ArrowTarget(it.id, PageBounds(origin.x + it.x, origin.y + it.y, it.width * it.scale, it.height * it.scale))
+        }
+        val hitArrow = SelectionAndArrowsMath.hitTestArrow(page.arrows.orEmpty(), targets, point, tolerance = inkTol)
+        if (hitArrow != null) {
+            recordTap(null)
+            _uiState.update {
+                it.copy(
+                    selectedArrowId = hitArrow.id,
+                    selectedStrokeIds = emptySet(),
+                    selectedObjectIds = emptySet(),
+                    editingTextBoxId = null,
+                    activeTableSelection = null,
+                    tableRangeSelectMode = false,
+                    selectionTransform = null
+                )
+            }
+            return
+        }
+
+        if (hitObj != null) {
+            val tapKey = "obj:${hitObj.id}"
+            when (hitObj) {
+                is TextBoxObject -> {
+                    if (isDoubleTapFor(tapKey)) {
+                        recordTap(null)
+                        startEditingTextBox(hitObj.id, restoreToolAfterEdit = _uiState.value.activeTool.isDrawingTool)
+                    } else {
+                        recordTap(tapKey)
+                        selectObject(hitObj.id)
+                    }
+                }
+                is NoteTableObject -> {
+                    if (isDoubleTapFor(tapKey)) {
+                        recordTap(null)
+                        val cell = tableCellAtPoint(hitObj, origin, point)
+                        selectTableCell(hitObj.id, cell.row, cell.col)
+                    } else {
+                        recordTap(tapKey)
+                        selectObject(hitObj.id)
+                    }
+                }
+                else -> {
+                    recordTap(null)
+                    selectObject(hitObj.id)
+                }
+            }
+            return
+        }
+
+        val sortedStrokes = page.inkStrokes.sortedByDescending { SelectionAndArrowsMath.inkRank(it, ranks) }
+        val hitStroke = SelectionAndArrowsMath.hitTestStroke(sortedStrokes, point, tolerance = inkTol)
+        if (hitStroke != null) {
+            recordTap(null)
+            val expanded = SelectionAndArrowsMath.expandStrokeGroups(page.inkStrokes, setOf(hitStroke.id))
+            _uiState.update {
+                it.copy(
+                    selectedStrokeIds = expanded,
+                    selectedObjectIds = emptySet(),
+                    selectedArrowId = null,
+                    editingTextBoxId = null,
+                    activeTableSelection = null,
+                    tableRangeSelectMode = false,
+                    selectionTransform = null
+                )
+            }
+            return
+        }
+
+        // Blank paper: double-tap creates a new TextBox and begins typing!
+        if (isDoubleTapFor("__blank__")) {
+            recordTap(null)
+            addTextBox(point, restoreToolAfterEdit = _uiState.value.activeTool.isDrawingTool)
+            return
+        }
+
+        clearSelection()
+        recordTap("__blank__")
     }
 
     fun onMarqueeFinished(marquee: MarqueeGeometry) {
@@ -1357,6 +1637,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedObjectIds = hitObjects,
                 selectedArrowId = null,
                 editingTextBoxId = null,
+                activeTableSelection = null,
+                tableRangeSelectMode = false,
                 selectionTransform = null
             )
         }
@@ -1364,13 +1646,18 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun onTapSelect(point: PagePoint) {
         val page = currentPage() ?: return
+        val st = _uiState.value
         val objs = currentObjectsWithMeasuredHeights(page)
         val origin = editorOriginFor(page)
+        val ranks = SelectionAndArrowsMath.layerRanks(page.layerOrder)
+        val zoom = st.camera.zoom.toDouble().coerceAtLeast(0.25)
+        val objSlop = (8.0 / zoom).coerceIn(4.0, 20.0)
+        val inkTol = (14.0 / zoom).coerceIn(10.0, 28.0)
         val targets = objs.map {
             ArrowTarget(it.id, PageBounds(origin.x + it.x, origin.y + it.y, it.width * it.scale, it.height * it.scale))
         }
 
-        val hitArrow = SelectionAndArrowsMath.hitTestArrow(page.arrows.orEmpty(), targets, point)
+        val hitArrow = SelectionAndArrowsMath.hitTestArrow(page.arrows.orEmpty(), targets, point, tolerance = inkTol)
         if (hitArrow != null) {
             _uiState.update {
                 it.copy(
@@ -1378,23 +1665,23 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     selectedStrokeIds = emptySet(),
                     selectedObjectIds = emptySet(),
                     editingTextBoxId = null,
+                    activeTableSelection = null,
+                    tableRangeSelectMode = false,
                     selectionTransform = null
                 )
             }
             return
         }
 
-        val hitObj = objs.lastOrNull { obj ->
-            val b = PageBounds(origin.x + obj.x, origin.y + obj.y, obj.width * obj.scale, obj.height * obj.scale)
-            point.x >= b.x && point.x <= b.right && point.y >= b.y && point.y <= b.bottom
-        }
-        if (hitObj != null) {
-            selectObject(hitObj.id)
-            return
-        }
+        val hitObj = hitTestObject(objs, origin, ranks, point, objSlop)
+        val sortedStrokes = page.inkStrokes.sortedByDescending { SelectionAndArrowsMath.inkRank(it, ranks) }
+        val hitStroke = SelectionAndArrowsMath.hitTestStroke(sortedStrokes, point, tolerance = inkTol)
 
-        val hitStroke = SelectionAndArrowsMath.hitTestStroke(page.inkStrokes, point)
-        if (hitStroke != null) {
+        // In Select mode, if both an ink stroke and an object sit under the tap, pick whichever is visually on top
+        val objRank = hitObj?.let { SelectionAndArrowsMath.objectRank(it.id, (it as? PictureObject)?.layer, ranks) }
+        val strokeRank = hitStroke?.let { SelectionAndArrowsMath.inkRank(it, ranks) }
+
+        if (hitStroke != null && (hitObj == null || (strokeRank != null && objRank != null && strokeRank > objRank))) {
             val expanded = SelectionAndArrowsMath.expandStrokeGroups(page.inkStrokes, setOf(hitStroke.id))
             _uiState.update {
                 it.copy(
@@ -1402,9 +1689,16 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     selectedObjectIds = emptySet(),
                     selectedArrowId = null,
                     editingTextBoxId = null,
+                    activeTableSelection = null,
+                    tableRangeSelectMode = false,
                     selectionTransform = null
                 )
             }
+            return
+        }
+
+        if (hitObj != null) {
+            selectObject(hitObj.id)
             return
         }
 
@@ -1525,21 +1819,35 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    private fun boundsIntersect(a: PageBounds, b: PageBounds): Boolean {
+        return a.x <= b.right && a.right >= b.x && a.y <= b.bottom && a.bottom >= b.y
+    }
+
     fun stepSelectionLayer(direction: String) {
         val note = currentNote() ?: return
         val idx = _uiState.value.currentPageIndex
         val page = note.pageAt(idx)
         val objs = currentObjectsWithMeasuredHeights(page)
+        val origin = editorOriginFor(page)
         val st = _uiState.value
         val ranks = SelectionAndArrowsMath.layerRanks(page.layerOrder)
+        val targets = objs.map {
+            ArrowTarget(it.id, PageBounds(origin.x + it.x, origin.y + it.y, it.width * it.scale, it.height * it.scale))
+        }
 
-        val items = mutableListOf<LayerItem>()
+        data class BoundedLayer(val item: LayerItem, val bounds: PageBounds?)
+
+        val bounded = mutableListOf<BoundedLayer>()
         for (obj in objs) {
             val pLayer = (obj as? PictureObject)?.layer
-            items += LayerItem(
-                keys = listOf("object:${obj.id}"),
-                selected = obj.id in st.selectedObjectIds,
-                rank = SelectionAndArrowsMath.objectRank(obj.id, pLayer, ranks)
+            val b = PageBounds(origin.x + obj.x, origin.y + obj.y, obj.width * obj.scale, obj.height * obj.scale)
+            bounded += BoundedLayer(
+                item = LayerItem(
+                    keys = listOf("object:${obj.id}"),
+                    selected = obj.id in st.selectedObjectIds,
+                    rank = SelectionAndArrowsMath.objectRank(obj.id, pLayer, ranks)
+                ),
+                bounds = b
             )
         }
         // Group strokes by groupId (or individual id) so grouped strokes step together
@@ -1548,20 +1856,80 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             val keys = groupStrokes.map { "ink:${it.id}" }
             val anySelected = groupStrokes.any { it.id in st.selectedStrokeIds }
             val rank = groupStrokes.minOf { SelectionAndArrowsMath.inkRank(it, ranks) }
-            items += LayerItem(keys = keys, selected = anySelected, rank = rank)
+            bounded += BoundedLayer(
+                item = LayerItem(keys = keys, selected = anySelected, rank = rank),
+                bounds = SelectionAndArrowsMath.getStrokesBounds(groupStrokes)
+            )
         }
         for (arrow in page.arrows.orEmpty()) {
-            items += LayerItem(
-                keys = listOf("arrow:${arrow.id}"),
-                selected = arrow.id == st.selectedArrowId,
-                rank = SelectionAndArrowsMath.arrowRank(arrow.id, ranks)
+            val g = SelectionAndArrowsMath.arrowGeometry(arrow, targets)
+            val ab = PageBounds(
+                x = minOf(g.start.x, g.end.x, g.control.x) - 8.0,
+                y = minOf(g.start.y, g.end.y, g.control.y) - 8.0,
+                width = (maxOf(g.start.x, g.end.x, g.control.x) - minOf(g.start.x, g.end.x, g.control.x)) + 16.0,
+                height = (maxOf(g.start.y, g.end.y, g.control.y) - minOf(g.start.y, g.end.y, g.control.y)) + 16.0
+            )
+            bounded += BoundedLayer(
+                item = LayerItem(
+                    keys = listOf("arrow:${arrow.id}"),
+                    selected = arrow.id == st.selectedArrowId,
+                    rank = SelectionAndArrowsMath.arrowRank(arrow.id, ranks)
+                ),
+                bounds = ab
             )
         }
 
-        val nextOrder = SelectionAndArrowsMath.stepLayers(items, direction)
+        // Compute union bounds of selected items so a single Front/Back tap skips past
+        // non-overlapping strokes elsewhere on the page until it visibly crosses an overlapping item.
+        var selectedBounds: PageBounds? = null
+        for (b in bounded) {
+            if (b.item.selected && b.bounds != null) {
+                selectedBounds = if (selectedBounds == null) b.bounds else SelectionAndArrowsMath.unionBounds(selectedBounds, b.bounds)
+            }
+        }
+        val keyToBounds = HashMap<String, PageBounds>()
+        for (b in bounded) {
+            val box = b.bounds ?: continue
+            for (k in b.item.keys) keyToBounds[k] = box
+        }
+
+        val stack = bounded.sortedBy { it.item.rank }.map { it.item }.toMutableList()
+        val hasOverlappingNeighbor = selectedBounds != null && stack.any { item ->
+            !item.selected && item.keys.any { k -> keyToBounds[k]?.let { boundsIntersect(selectedBounds, it) } == true }
+        }
+
+        var nextOrder: List<String>? = null
+        val maxSteps = if (hasOverlappingNeighbor) stack.size else 1
+        var crossedOverlap = false
+        for (pass in 0 until maxSteps) {
+            val step = if (direction == "front") 1 else -1
+            var moved = false
+            var i = if (step == 1) stack.size - 2 else 1
+            while (i >= 0 && i < stack.size) {
+                if (stack[i].selected && !stack[i + step].selected) {
+                    val crossed = stack[i + step]
+                    stack[i + step] = stack[i]
+                    stack[i] = crossed
+                    moved = true
+                    if (selectedBounds != null && crossed.keys.any { k ->
+                            keyToBounds[k]?.let { boundsIntersect(selectedBounds, it) } == true
+                        }
+                    ) {
+                        crossedOverlap = true
+                    }
+                }
+                i -= step
+            }
+            if (!moved) break
+            nextOrder = stack.flatMap { it.keys }
+            if (crossedOverlap || !hasOverlappingNeighbor) break
+        }
+
         if (nextOrder != null) {
             persistNoteOptimistically(note.withUpdatedPage(idx) { it.copy(layerOrder = nextOrder) })
-            showToast(if (direction == "front") "Moved forward 1 layer" else "Moved backward 1 layer")
+            showToast(if (direction == "front") "Brought forward" else "Sent backward")
+        } else {
+            showToast(if (direction == "front") "Already in front" else "Already at back")
         }
     }
 

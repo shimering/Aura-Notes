@@ -56,6 +56,7 @@ data class InkCanvasConfig(
     val isDark: Boolean,
     val isTablet: Boolean,
     val activeTool: PenTool,
+    val lastWritingTool: PenTool = PenTool.FOUNTAIN,
     val penColor: String,
     val penWidth: Double,
     val eraserWidth: Double,
@@ -74,7 +75,13 @@ data class InkCanvasConfig(
     val selectedArrowId: String? = null,
     val selectionTransform: InkTransform? = null,
     val arrowCreateKind: ArrowKind? = null,
-    val pdfImageDataUri: String? = null
+    val pdfImageDataUri: String? = null,
+    /**
+     * Minimum z-rank among positioned [PageObject]s on this page (or `null` if no objects exist).
+     * When non-null, `dryBitmap` only draws ink/arrows strictly below this rank so higher-ranked
+     * ink/arrows interleave cleanly with images, text boxes, and tables in `PageObjectsOverlay`.
+     */
+    val objectsMinRank: Int? = null
 )
 
 /**
@@ -102,7 +109,21 @@ class AuraInkSurfaceView(context: Context) : View(context) {
     var onMarqueeFinished: ((MarqueeGeometry) -> Unit)? = null
     var onTapSelect: ((PagePoint) -> Unit)? = null
     var onArrowCreated: ((NoteArrow) -> Unit)? = null
-    var onTapCreateTextBox: ((PagePoint) -> Unit)? = null
+    var onPageFingerTap: ((PagePoint, screenX: Float, screenY: Float) -> Unit)? = null
+    var onStylusDrawStarted: (() -> Unit)? = null
+    var onStylusSwitchToDraw: (() -> Unit)? = null
+    var onErasePreviewChanged: ((List<Stroke>?) -> Unit)? = null
+
+    /**
+     * Optional non-touchable companion view mounted ABOVE positioned page objects so live wet ink,
+     * active marquee, and draft arrows render on top of images/text/tables at 120Hz.
+     */
+    var liveOverlayView: AuraLiveInkOverlayView? = null
+        set(value) {
+            field = value
+            value?.host = this
+            value?.invalidate()
+        }
 
     private val renderer = AuraCanvasRenderer()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -180,9 +201,10 @@ class AuraInkSurfaceView(context: Context) : View(context) {
     private var snapHighlightTarget: ArrowTarget? = null
     private var snapHighlightPoint: PagePoint? = null
 
-    private var textTapCandidate: Boolean = false
-    private var textTapDownX: Float = 0f
-    private var textTapDownY: Float = 0f
+    private var fingerTapCandidate: Boolean = false
+    private var fingerTapDownX: Float = 0f
+    private var fingerTapDownY: Float = 0f
+    private var fingerTapDownTimeMs: Long = 0L
 
     // Pan / Pinch gesture state
     private var isPanning: Boolean = false
@@ -303,7 +325,8 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             config.selectedStrokeIds != newConfig.selectedStrokeIds ||
             config.selectedArrowId != newConfig.selectedArrowId ||
             config.selectionTransform != newConfig.selectionTransform ||
-            config.pdfImageDataUri != newConfig.pdfImageDataUri
+            config.pdfImageDataUri != newConfig.pdfImageDataUri ||
+            config.objectsMinRank != newConfig.objectsMinRank
 
         val strokesChanged = pageChanged || !strokeListsEquivalent(localCommittedStrokes, newConfig.strokes)
         config = newConfig
@@ -339,24 +362,21 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             selectedStrokeIds = cfg.selectedStrokeIds,
             selectedArrowId = cfg.selectedArrowId,
             selectionTransform = cfg.selectionTransform,
-            pdfImageDataUri = cfg.pdfImageDataUri
+            pdfImageDataUri = cfg.pdfImageDataUri,
+            maxRankExclusive = cfg.objectsMinRank
         )
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val bmp = dryBitmap
-        val dc = dryCanvas
-        if (bmp != null && dc != null && width > 0 && height > 0) {
-            if (dryDirty) {
-                renderer.drawScene(dc, width, height, currentScene)
-                dryDirty = false
-            }
-            canvas.drawBitmap(bmp, 0f, 0f, null)
+    private fun invalidateLiveOverlay() {
+        val overlay = liveOverlayView
+        if (overlay != null) {
+            overlay.invalidate()
         } else {
-            renderer.drawScene(canvas, width, height, currentScene)
+            invalidate()
         }
+    }
 
+    internal fun drawLiveOverlayOn(canvas: Canvas) {
         val pts = activeStrokePoints
         if (!pts.isNullOrEmpty()) {
             val liveStroke = Stroke(
@@ -380,6 +400,25 @@ class AuraInkSurfaceView(context: Context) : View(context) {
                 snapHighlightTarget = snapHighlightTarget,
                 snapHighlightPoint = snapHighlightPoint
             )
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val bmp = dryBitmap
+        val dc = dryCanvas
+        if (bmp != null && dc != null && width > 0 && height > 0) {
+            if (dryDirty) {
+                renderer.drawScene(dc, width, height, currentScene)
+                dryDirty = false
+            }
+            canvas.drawBitmap(bmp, 0f, 0f, null)
+        } else {
+            renderer.drawScene(canvas, width, height, currentScene)
+        }
+
+        if (liveOverlayView == null) {
+            drawLiveOverlayOn(canvas)
         }
     }
 
@@ -529,12 +568,19 @@ class AuraInkSurfaceView(context: Context) : View(context) {
 
         // Stylus touchdown while a resting palm/finger was already down: immediately take over!
         if (action == MotionEvent.ACTION_POINTER_DOWN && isStylusType(event.getToolType(actionIndex))) {
+            fingerTapCandidate = false
             cancelPanAndPinch()
             onCanvasInteracted?.invoke()
-            val tool = effectiveTool(event.getToolType(actionIndex))
+            var tool = effectiveTool(event.getToolType(actionIndex))
+            if (tool == PenTool.TEXT) {
+                onStylusSwitchToDraw?.invoke()
+                tool = if (config.lastWritingTool.isWritingTool) config.lastWritingTool else PenTool.FOUNTAIN
+            }
             if (tool.isWritingTool) {
+                onStylusDrawStarted?.invoke()
                 startStroke(event, actionIndex, tool, isStylus = true)
             } else if (tool == PenTool.ERASER) {
+                onStylusDrawStarted?.invoke()
                 startEraseDrag(event, actionIndex, isStylus = true)
             }
             return true
@@ -544,6 +590,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         if (event.pointerCount >= 2 && stylusIndex < 0) {
             val allFingers = (0 until event.pointerCount).all { !isStylusType(event.getToolType(it)) }
             if (allFingers) {
+                fingerTapCandidate = false
                 cancelActiveStroke()
                 finishEraseDrag(commit = false)
                 cancelMarqueeAndArrow()
@@ -566,16 +613,22 @@ class AuraInkSurfaceView(context: Context) : View(context) {
                     return true
                 }
 
-                val tool = effectiveTool(toolType)
+                var tool = effectiveTool(toolType)
+                // Match Web App: touching S-Pen in Text mode immediately resumes drawing
+                if (stylus && tool == PenTool.TEXT) {
+                    onStylusSwitchToDraw?.invoke()
+                    tool = if (config.lastWritingTool.isWritingTool) config.lastWritingTool else PenTool.FOUNTAIN
+                }
                 if (tool == PenTool.SELECT) {
                     startMarquee(event, actionIndex)
                     return true
                 }
                 if (tool == PenTool.TEXT) {
-                    textTapCandidate = true
-                    textTapDownX = event.getX(actionIndex)
-                    textTapDownY = event.getY(actionIndex)
                     if (!isFingerPanBlocked(event, actionIndex)) {
+                        fingerTapCandidate = true
+                        fingerTapDownX = event.getX(actionIndex)
+                        fingerTapDownY = event.getY(actionIndex)
+                        fingerTapDownTimeMs = event.eventTime
                         startPan(event, actionIndex)
                     }
                     return true
@@ -583,14 +636,21 @@ class AuraInkSurfaceView(context: Context) : View(context) {
 
                 if (stylus || !config.stylusOnly) {
                     if (tool.isWritingTool) {
+                        onStylusDrawStarted?.invoke()
                         startStroke(event, actionIndex, tool, isStylus = stylus)
                         return true
                     } else if (tool == PenTool.ERASER) {
+                        onStylusDrawStarted?.invoke()
                         startEraseDrag(event, actionIndex, isStylus = stylus)
                         return true
                     }
                 }
+                // Finger in Draw mode (stylusOnly == true): allow smooth pan AND single/double-tap element/text interactions
                 if (!isFingerPanBlocked(event, actionIndex)) {
+                    fingerTapCandidate = true
+                    fingerTapDownX = event.getX(actionIndex)
+                    fingerTapDownY = event.getY(actionIndex)
+                    fingerTapDownTimeMs = event.eventTime
                     startPan(event, actionIndex)
                 }
                 return true
@@ -611,10 +671,10 @@ class AuraInkSurfaceView(context: Context) : View(context) {
                     if (idx >= 0) updateMarquee(event, idx)
                     return true
                 }
-                if (textTapCandidate) {
+                if (fingerTapCandidate) {
                     val idx = event.findPointerIndex(panPointerId).takeIf { it >= 0 } ?: 0
-                    if (hypot(event.getX(idx) - textTapDownX, event.getY(idx) - textTapDownY) >= panSlopPx) {
-                        textTapCandidate = false
+                    if (hypot(event.getX(idx) - fingerTapDownX, event.getY(idx) - fingerTapDownY) >= panSlopPx) {
+                        fingerTapCandidate = false
                     }
                 }
                 if (activeStrokePoints != null) {
@@ -631,6 +691,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
                     val idx = event.findPointerIndex(panPointerId)
                     if (idx >= 0) {
                         if (config.stylusOnly && event.getTouchMajor(idx) > palmTouchMajorLimitPx) {
+                            fingerTapCandidate = false
                             cancelPanAndPinch()
                         } else {
                             continuePan(event, idx)
@@ -681,12 +742,17 @@ class AuraInkSurfaceView(context: Context) : View(context) {
                     finishMarquee(event)
                     return true
                 }
-                if (textTapCandidate) {
-                    textTapCandidate = false
-                    val px = config.camera.screenToPageX(textTapDownX).toDouble()
-                    val py = config.camera.screenToPageY(textTapDownY).toDouble()
+                if (fingerTapCandidate) {
+                    val elapsed = event.eventTime - fingerTapDownTimeMs
+                    val sx = fingerTapDownX
+                    val sy = fingerTapDownY
+                    fingerTapCandidate = false
                     cancelPanAndPinch()
-                    onTapCreateTextBox?.invoke(PagePoint(px, py))
+                    if (elapsed <= FINGER_TAP_MAX_MS) {
+                        val px = config.camera.screenToPageX(sx).toDouble()
+                        val py = config.camera.screenToPageY(sy).toDouble()
+                        onPageFingerTap?.invoke(PagePoint(px, py), sx, sy)
+                    }
                     return true
                 }
                 if (activeStrokePoints != null) {
@@ -733,7 +799,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         val first = strokeSmoother.reset(raw)
         activeStrokePoints = mutableListOf(first)
         lastRawPoint = raw
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun appendStrokeSamples(event: MotionEvent, index: Int) {
@@ -773,7 +839,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
 
         // Consume event cleanly without tip overshoot extrapolation (prevents snap-back on cursive corners)
         if (added) {
-            invalidate()
+            invalidateLiveOverlay()
         }
     }
 
@@ -806,7 +872,8 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         rebuildSceneDescriptor()
 
         val dc = dryCanvas
-        if (stroke.tool != PenTool.HIGHLIGHTER &&
+        if (config.objectsMinRank == null &&
+            stroke.tool != PenTool.HIGHLIGHTER &&
             config.pageLayout != PageLayout.CANVAS &&
             dc != null &&
             !dryDirty
@@ -818,6 +885,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         }
 
         invalidate()
+        liveOverlayView?.invalidate()
         onStrokeCommitted?.invoke(stroke)
     }
 
@@ -827,7 +895,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         activeStrokePointerId = MotionEvent.INVALID_POINTER_ID
         activeStrokeIsStylus = false
         lastRawPoint = null
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun startEraseDrag(event: MotionEvent, index: Int, isStylus: Boolean) {
@@ -880,6 +948,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             rebuildSceneDescriptor()
             dryDirty = true
             invalidate()
+            onErasePreviewChanged?.invoke(list)
         }
     }
 
@@ -892,6 +961,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         eraseChanged = false
         erasePointerId = MotionEvent.INVALID_POINTER_ID
         eraseIsStylus = false
+        onErasePreviewChanged?.invoke(null)
         if (commit && changed) {
             localCommittedStrokes = after
             rebuildSceneDescriptor()
@@ -1060,7 +1130,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         )
         liveMarqueePoints = mutableListOf(pt)
         liveMarquee = MarqueeGeometry(config.selectMode, pt, pt, liveMarqueePoints.toList())
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun updateMarquee(event: MotionEvent, index: Int) {
@@ -1076,7 +1146,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             }
         }
         liveMarquee = m.copy(end = pt, points = liveMarqueePoints.toList())
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun finishMarquee(event: MotionEvent) {
@@ -1084,7 +1154,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         liveMarquee = null
         liveMarqueePoints = mutableListOf()
         marqueePointerId = MotionEvent.INVALID_POINTER_ID
-        invalidate()
+        invalidateLiveOverlay()
         if (m == null) return
         val idx = event.actionIndex.coerceIn(0, event.pointerCount - 1)
         val dragScreen = hypot(event.getX(idx) - marqueeDownScreenX, event.getY(idx) - marqueeDownScreenY)
@@ -1114,7 +1184,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             startAnchor = snap.anchor,
             endAnchor = null
         )
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun updateArrowCreate(event: MotionEvent, index: Int) {
@@ -1130,7 +1200,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
             end = ArrowPoint(snap.point.x, snap.point.y),
             endAnchor = snap.anchor
         )
-        invalidate()
+        invalidateLiveOverlay()
     }
 
     private fun finishArrowCreate() {
@@ -1139,7 +1209,7 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         snapHighlightTarget = null
         snapHighlightPoint = null
         arrowPointerId = MotionEvent.INVALID_POINTER_ID
-        invalidate()
+        invalidateLiveOverlay()
         if (draft == null) return
         val len = hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y)
         if (len >= 12.0) {
@@ -1155,13 +1225,37 @@ class AuraInkSurfaceView(context: Context) : View(context) {
         snapHighlightTarget = null
         snapHighlightPoint = null
         arrowPointerId = MotionEvent.INVALID_POINTER_ID
-        textTapCandidate = false
-        invalidate()
+        fingerTapCandidate = false
+        invalidateLiveOverlay()
     }
 
     companion object {
         private const val MIN_POINT_SPACING_PAGE_PX = 1.0
         private const val STYLUS_COOLDOWN_MS = 280L
+        private const val FINGER_TAP_MAX_MS = 450L
+    }
+}
+
+/**
+ * Transparent non-touchable companion view mounted above positioned page objects so live
+ * S-Pen strokes, active marquee outlines, and draft arrows render at 120Hz on top of images,
+ * text boxes, and tables without ever intercepting touch or stylus input.
+ */
+@SuppressLint("ViewConstructor")
+class AuraLiveInkOverlayView(context: Context) : View(context) {
+    internal var host: AuraInkSurfaceView? = null
+
+    init {
+        isClickable = false
+        isFocusable = false
+    }
+
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+    override fun onHoverEvent(event: MotionEvent?): Boolean = false
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        host?.drawLiveOverlayOn(canvas)
     }
 }
 
@@ -1181,7 +1275,10 @@ fun AuraInkCanvas(
     onMarqueeFinished: (MarqueeGeometry) -> Unit = {},
     onTapSelect: (PagePoint) -> Unit = {},
     onArrowCreated: (NoteArrow) -> Unit = {},
-    onTapCreateTextBox: (PagePoint) -> Unit = {}
+    onPageFingerTap: (PagePoint, Float, Float) -> Unit = { _, _, _ -> },
+    onStylusDrawStarted: () -> Unit = {},
+    onStylusSwitchToDraw: () -> Unit = {},
+    onErasePreviewChanged: (List<Stroke>?) -> Unit = {}
 ) {
     val cbCommit = rememberUpdatedState(onStrokeCommitted)
     val cbErase = rememberUpdatedState(onEraseBatchFinished)
@@ -1195,7 +1292,10 @@ fun AuraInkCanvas(
     val cbMarquee = rememberUpdatedState(onMarqueeFinished)
     val cbTapSelect = rememberUpdatedState(onTapSelect)
     val cbArrowCreated = rememberUpdatedState(onArrowCreated)
-    val cbTapText = rememberUpdatedState(onTapCreateTextBox)
+    val cbFingerTap = rememberUpdatedState(onPageFingerTap)
+    val cbStylusStart = rememberUpdatedState(onStylusDrawStarted)
+    val cbStylusSwitch = rememberUpdatedState(onStylusSwitchToDraw)
+    val cbErasePreview = rememberUpdatedState(onErasePreviewChanged)
 
     var hoverCursor by remember { mutableStateOf<HoverCursorUi?>(null) }
     val viewRef = remember { arrayOfNulls<AuraInkSurfaceView>(1) }
@@ -1203,6 +1303,7 @@ fun AuraInkCanvas(
 
     DisposableEffect(Unit) {
         onDispose {
+            viewRef[0]?.liveOverlayView = null
             viewRef[0]?.releaseRenderer()
             viewRef[0] = null
         }
@@ -1225,7 +1326,10 @@ fun AuraInkCanvas(
                     this.onMarqueeFinished = { cbMarquee.value(it) }
                     this.onTapSelect = { cbTapSelect.value(it) }
                     this.onArrowCreated = { cbArrowCreated.value(it) }
-                    this.onTapCreateTextBox = { cbTapText.value(it) }
+                    this.onPageFingerTap = { pt, sx, sy -> cbFingerTap.value(pt, sx, sy) }
+                    this.onStylusDrawStarted = { cbStylusStart.value() }
+                    this.onStylusSwitchToDraw = { cbStylusSwitch.value() }
+                    this.onErasePreviewChanged = { cbErasePreview.value(it) }
                     updateConfig(config)
                     viewRef[0] = this
                     cbViewReady.value(this)

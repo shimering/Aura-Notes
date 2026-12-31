@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.auranotes.android.core.model.AppThemeMode
 import com.auranotes.android.core.model.InkBackground
 import com.auranotes.android.core.model.PageLayout
+import com.auranotes.android.core.model.Stroke
 import com.auranotes.android.core.ui.theme.AuraNotesTheme
 import com.auranotes.android.core.ui.theme.LocalAuraPalette
 import com.auranotes.android.feature.ink.ArrowTarget
@@ -50,6 +51,7 @@ import com.auranotes.android.feature.ink.SelectionAndArrowsMath
 import com.auranotes.android.feature.richtext.ActiveRichTextController
 import com.auranotes.android.feature.richtext.AuraImageStore
 import com.auranotes.android.feature.richtext.PageObjectsOverlay
+import com.auranotes.android.feature.richtext.PictureObject
 import com.auranotes.android.feature.settings.SettingsDialog
 import com.auranotes.android.feature.sidebar.NotesSidebarOverlay
 import com.auranotes.android.feature.sync.AuthSession
@@ -381,13 +383,28 @@ private fun AuraNotesRoot(
     }
 
     val richTextController = remember { ActiveRichTextController() }
+    var inkSurfaceRef by remember { mutableStateOf<AuraInkSurfaceView?>(null) }
+    var erasePreviewStrokes by remember { mutableStateOf<List<Stroke>?>(null) }
     val pageObjects = remember(activePage?.id, activePage?.content, uiState.measuredObjectHeights) {
         viewModel.currentObjectsWithMeasuredHeights(activePage)
     }
-    val editorOrigin = remember(activePage?.pageLayout, activePage?.inkStrokes, isPhone) {
-        val layout = activePage?.pageLayout ?: PageLayout.PORTRAIT
-        val (pw, _) = AuraStrokeMath.getPageDimensions(layout, activePage?.inkStrokes ?: emptyList())
-        SelectionAndArrowsMath.editorOrigin(layout, pw.toDouble(), isTablet = !isPhone)
+    val effectiveStrokes = erasePreviewStrokes ?: activePage?.inkStrokes ?: emptyList()
+    val pageLayout = activePage?.pageLayout ?: PageLayout.PORTRAIT
+    val (pageW, pageH) = remember(pageLayout, effectiveStrokes) {
+        AuraStrokeMath.getPageDimensions(pageLayout, effectiveStrokes)
+    }
+    val editorOrigin = remember(pageLayout, pageW, isPhone) {
+        SelectionAndArrowsMath.editorOrigin(pageLayout, pageW.toDouble(), isTablet = !isPhone)
+    }
+    val objectsMinRank = remember(pageObjects, activePage?.layerOrder) {
+        if (pageObjects.isEmpty()) {
+            null
+        } else {
+            val ranks = SelectionAndArrowsMath.layerRanks(activePage?.layerOrder)
+            pageObjects.minOf { obj ->
+                SelectionAndArrowsMath.objectRank(obj.id, (obj as? PictureObject)?.layer, ranks)
+            }
+        }
     }
     val arrowTargets = remember(pageObjects, editorOrigin) {
         pageObjects.map { obj ->
@@ -451,10 +468,11 @@ private fun AuraNotesRoot(
         strokes = activePage?.inkStrokes ?: emptyList(),
         inkBackground = activePage?.inkBackground ?: InkBackground.NONE,
         pageColor = activePage?.pageColor,
-        pageLayout = activePage?.pageLayout ?: PageLayout.PORTRAIT,
+        pageLayout = pageLayout,
         isDark = palette.isDark,
         isTablet = !isPhone,
         activeTool = uiState.activeTool,
+        lastWritingTool = uiState.lastWritingTool,
         penColor = uiState.penColor,
         penWidth = uiState.penWidth,
         eraserWidth = uiState.eraserWidth,
@@ -473,7 +491,8 @@ private fun AuraNotesRoot(
         selectedArrowId = uiState.selectedArrowId,
         selectionTransform = uiState.selectionTransform,
         arrowCreateKind = uiState.arrowCreateKind,
-        pdfImageDataUri = activePage?.pdfImage
+        pdfImageDataUri = activePage?.pdfImage,
+        objectsMinRank = objectsMinRank
     )
 
     val syncStatusSummary = when (val s = uiState.authSession) {
@@ -493,7 +512,10 @@ private fun AuraNotesRoot(
             AuraInkCanvas(
                 config = canvasConfig,
                 modifier = Modifier.fillMaxSize(),
-                onViewReady = onInkViewReady,
+                onViewReady = { view ->
+                    inkSurfaceRef = view
+                    onInkViewReady(view)
+                },
                 onStrokeCommitted = viewModel::commitStroke,
                 onEraseBatchFinished = viewModel::commitEraseBatch,
                 onCameraChanged = viewModel::onCameraChanged,
@@ -509,24 +531,34 @@ private fun AuraNotesRoot(
                 onMarqueeFinished = viewModel::onMarqueeFinished,
                 onTapSelect = viewModel::onTapSelect,
                 onArrowCreated = viewModel::addArrow,
-                onTapCreateTextBox = { pt ->
-                    if (uiState.editingTextBoxId != null) {
-                        richTextController.dismissKeyboard()
-                        viewModel.finishEditingTextBox()
-                    } else {
-                        viewModel.addTextBox(pt)
-                    }
-                }
+                onPageFingerTap = { pt, sx, sy ->
+                    viewModel.onPageFingerTap(
+                        point = pt,
+                        screenX = sx,
+                        screenY = sy,
+                        dismissKeyboard = { richTextController.dismissKeyboard() }
+                    )
+                },
+                onStylusDrawStarted = {
+                    viewModel.onStylusDrawStarted(dismissKeyboard = { richTextController.dismissKeyboard() })
+                },
+                onStylusSwitchToDraw = {
+                    viewModel.onStylusSwitchToDraw(dismissKeyboard = { richTextController.dismissKeyboard() })
+                },
+                onErasePreviewChanged = { preview -> erasePreviewStrokes = preview }
             )
 
             PageObjectsOverlay(
                 objects = pageObjects,
-                strokes = activePage?.inkStrokes ?: emptyList(),
+                strokes = effectiveStrokes,
                 arrows = activePage?.arrows ?: emptyList(),
                 arrowTargets = arrowTargets,
                 layerOrder = activePage?.layerOrder,
                 camera = uiState.camera,
                 editorOrigin = editorOrigin,
+                pageLayout = pageLayout,
+                pageWidth = pageW,
+                pageHeight = pageH,
                 isDark = palette.isDark,
                 isTablet = !isPhone,
                 pageColor = activePage?.pageColor,
@@ -539,16 +571,20 @@ private fun AuraNotesRoot(
                 activeTableSelection = uiState.activeTableSelection,
                 tableRangeSelectMode = uiState.tableRangeSelectMode,
                 selectionTransform = uiState.selectionTransform,
+                liveInkHost = inkSurfaceRef,
                 imageStore = viewModel.imageStore,
                 richTextController = richTextController,
                 onSelectObject = viewModel::selectObject,
-                onStartEditingTextBox = viewModel::startEditingTextBox,
+                onStartEditingTextBox = { id ->
+                    viewModel.startEditingTextBox(id, restoreToolAfterEdit = uiState.activeTool.isDrawingTool)
+                },
                 onUpdateTextBoxHtml = viewModel::updateTextBoxHtml,
                 onFinishEditingTextBox = {
                     richTextController.dismissKeyboard()
                     viewModel.finishEditingTextBox()
                 },
                 onSelectTableCell = viewModel::selectTableCell,
+                onDoneTableEdit = viewModel::finishTableCellEditing,
                 onToggleTableRangeSelect = viewModel::toggleTableRangeSelect,
                 onCommitTableCellInput = viewModel::commitTableCellInput,
                 onAddTableRow = viewModel::addTableRow,

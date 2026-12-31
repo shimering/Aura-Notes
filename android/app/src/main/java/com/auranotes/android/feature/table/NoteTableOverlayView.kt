@@ -93,7 +93,8 @@ fun NoteTableView(
 ) {
     val density = LocalDensity.current
     val palette = LocalAuraPalette.current
-    val showAxes = isSelected || activeSelection?.tableId == table.id
+    val isEditingCells = activeSelection?.tableId == table.id
+    val showAxes = isEditingCells
     val axisColW = if (showAxes) 24.0 else 0.0
     val axisRowH = if (showAxes) 22.0 else 0.0
 
@@ -297,6 +298,7 @@ fun TableToolsRibbonBar(
     onMoveCells: (dy: Int, dx: Int) -> Unit,
     onPasteTsv: () -> Unit,
     onDeleteTable: () -> Unit,
+    onDoneTableEdit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAuraPalette.current
@@ -421,6 +423,7 @@ fun TableToolsRibbonBar(
                 VerticalDivider(modifier = Modifier.height(22.dp), color = palette.uiLine)
 
                 TableActionChip("Paste TSV", icon = Icons.Rounded.ContentPaste, onClick = onPasteTsv)
+                TableActionChip("Done", active = true, onClick = onDoneTableEdit)
                 TableIconAction(Icons.Rounded.DeleteOutline, "Delete table", tintOverride = palette.danger, onClick = onDeleteTable)
             }
         }

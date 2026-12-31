@@ -2,6 +2,7 @@ package com.auranotes.android.feature.richtext
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -13,8 +14,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,17 +48,21 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.GroupWork
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,22 +75,27 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as ComposeStroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.auranotes.android.core.model.ArrowKind
 import com.auranotes.android.core.model.ArrowPoint
 import com.auranotes.android.core.model.NoteArrow
+import com.auranotes.android.core.model.PageLayout
 import com.auranotes.android.core.model.PenTool
 import com.auranotes.android.core.model.Stroke
 import com.auranotes.android.core.ui.components.LiquidGlassSurface
@@ -92,6 +103,9 @@ import com.auranotes.android.core.ui.theme.INK_PALETTE
 import com.auranotes.android.core.ui.theme.LocalAuraPalette
 import com.auranotes.android.core.ui.theme.parseComposeColor
 import com.auranotes.android.feature.ink.ArrowTarget
+import com.auranotes.android.feature.ink.AuraCanvasRenderer
+import com.auranotes.android.feature.ink.AuraInkSurfaceView
+import com.auranotes.android.feature.ink.AuraLiveInkOverlayView
 import com.auranotes.android.feature.ink.InkTransform
 import com.auranotes.android.feature.ink.PageBounds
 import com.auranotes.android.feature.ink.PageCamera
@@ -102,9 +116,11 @@ import com.auranotes.android.feature.table.NoteTableView
 import com.auranotes.android.feature.table.TableCellSelection
 import com.auranotes.android.feature.table.TableToolsRibbonBar
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Controller handle bridging the Compose Type formatting ribbon to the currently active
@@ -165,10 +181,16 @@ class ActiveRichTextController {
     }
 }
 
+private sealed interface InterleavedLayer {
+    data class ObjectLayer(val obj: PageObject) : InterleavedLayer
+    data class InkArrowBatch(val strokes: List<Stroke>, val arrows: List<NoteArrow>) : InterleavedLayer
+}
+
 /**
- * Renders positioned rich-text boxes, pictures, M4 table previews, violet selection
- * frame + transform handles, draggable arrow handles, and the floating Object Action Bar
- * directly in page coordinates transformed by [PageCamera].
+ * Renders positioned rich-text boxes, pictures, M4 tables, interleaved foreground ink/arrows
+ * in true [layerOrder] z-order, live wet ink overlay, violet selection frame + transform handles
+ * (opposite-corner scale, rotate, text-wrap width), draggable arrow handles, and the floating
+ * Object Action Bar directly in page coordinates transformed by [PageCamera].
  */
 @Composable
 fun BoxScope.PageObjectsOverlay(
@@ -179,6 +201,9 @@ fun BoxScope.PageObjectsOverlay(
     layerOrder: List<String>?,
     camera: PageCamera,
     editorOrigin: PagePoint,
+    pageLayout: PageLayout,
+    pageWidth: Float,
+    pageHeight: Float,
     isDark: Boolean,
     isTablet: Boolean,
     pageColor: String?,
@@ -191,6 +216,7 @@ fun BoxScope.PageObjectsOverlay(
     activeTableSelection: TableCellSelection?,
     tableRangeSelectMode: Boolean,
     selectionTransform: InkTransform?,
+    liveInkHost: AuraInkSurfaceView?,
     imageStore: AuraImageStore,
     richTextController: ActiveRichTextController,
     onSelectObject: (String) -> Unit,
@@ -198,6 +224,7 @@ fun BoxScope.PageObjectsOverlay(
     onUpdateTextBoxHtml: (id: String, html: String) -> Unit,
     onFinishEditingTextBox: () -> Unit,
     onSelectTableCell: (tableId: String, row: Int, col: Int) -> Unit,
+    onDoneTableEdit: () -> Unit,
     onToggleTableRangeSelect: () -> Unit,
     onCommitTableCellInput: (tableId: String, row: Int, col: Int, input: String) -> Unit,
     onAddTableRow: () -> Unit,
@@ -223,149 +250,240 @@ fun BoxScope.PageObjectsOverlay(
     onDeleteSelection: () -> Unit
 ) {
     val density = LocalDensity.current
+    val config = LocalConfiguration.current
+    val viewportWidthPx = with(density) { config.screenWidthDp.dp.toPx() }
     val palette = LocalAuraPalette.current
     val ranks = remember(layerOrder) { SelectionAndArrowsMath.layerRanks(layerOrder) }
-    val sortedObjects = remember(objects, ranks) {
-        objects.sortedBy { obj ->
-            val pLayer = (obj as? PictureObject)?.layer
-            SelectionAndArrowsMath.objectRank(obj.id, pLayer, ranks)
+    val interleavedRenderer = remember { AuraCanvasRenderer() }
+
+    // Live local text-box width override while dragging the right-edge Text Wrap handle (zero lag)
+    var liveWidthOverride by remember { mutableStateOf<Pair<String, Double>?>(null) }
+
+    val effectiveObjects = remember(objects, liveWidthOverride) {
+        val ov = liveWidthOverride ?: return@remember objects
+        objects.map { obj ->
+            if (obj is TextBoxObject && obj.id == ov.first) obj.copy(width = ov.second) else obj
         }
     }
 
-    // Never intercept stylus/finger touches while actively drawing ink or creating an arrow
-    val interactiveObjects = (!activeTool.isDrawingTool && arrowCreateKind == null) ||
-        editingTextBoxId != null ||
-        activeTableSelection != null
+    val interleavedLayers = remember(effectiveObjects, strokes, arrows, ranks) {
+        if (effectiveObjects.isEmpty()) {
+            emptyList()
+        } else {
+            data class RankedItem(
+                val rank: Int,
+                val order: Int,
+                val obj: PageObject? = null,
+                val stroke: Stroke? = null,
+                val arrow: NoteArrow? = null
+            )
+
+            val minObjRank = effectiveObjects.minOf { obj ->
+                SelectionAndArrowsMath.objectRank(obj.id, (obj as? PictureObject)?.layer, ranks)
+            }
+            val combined = ArrayList<RankedItem>(effectiveObjects.size + strokes.size + arrows.size)
+            var seq = 0
+            for (obj in effectiveObjects) {
+                val r = SelectionAndArrowsMath.objectRank(obj.id, (obj as? PictureObject)?.layer, ranks)
+                combined += RankedItem(rank = r, order = seq++, obj = obj)
+            }
+            for (s in strokes) {
+                val r = SelectionAndArrowsMath.inkRank(s, ranks)
+                if (r >= minObjRank) {
+                    combined += RankedItem(rank = r, order = seq++, stroke = s)
+                }
+            }
+            for (a in arrows) {
+                val r = SelectionAndArrowsMath.arrowRank(a.id, ranks)
+                if (r >= minObjRank) {
+                    combined += RankedItem(rank = r, order = seq++, arrow = a)
+                }
+            }
+            combined.sortWith(compareBy<RankedItem> { it.rank }.thenBy { it.order })
+
+            val result = ArrayList<InterleavedLayer>()
+            var curStrokes = mutableListOf<Stroke>()
+            var curArrows = mutableListOf<NoteArrow>()
+            fun flushBatch() {
+                if (curStrokes.isNotEmpty() || curArrows.isNotEmpty()) {
+                    result += InterleavedLayer.InkArrowBatch(curStrokes, curArrows)
+                    curStrokes = mutableListOf()
+                    curArrows = mutableListOf()
+                }
+            }
+            for (item in combined) {
+                if (item.obj != null) {
+                    flushBatch()
+                    result += InterleavedLayer.ObjectLayer(item.obj)
+                } else {
+                    item.stroke?.let { curStrokes += it }
+                    item.arrow?.let { curArrows += it }
+                }
+            }
+            flushBatch()
+            result
+        }
+    }
+
     val textInkColor = remember(isDark, isTablet, pageColor) {
         if (isDark && isTablet && pageColor.isNullOrBlank()) Color(0xFFF3F4F6) else Color(0xFF1E293B)
     }
 
     val liveTransform = selectionTransform?.takeIf { !it.isIdentity }
 
-    // 1. Render all PageObjects in paper coordinates mapped to screen px via PageCamera.
-    // Positioned HTML objects are stored relative to Web's `.editable-note-content`
-    // (`editorOrigin`) and scaled/rotated around `transform-origin: top left` (0, 0).
-    for (obj in sortedObjects) {
-        val isSelected = obj.id in selectedObjectIds
-        val isEditing = obj.id == editingTextBoxId
-        val basePaperX = editorOrigin.x + obj.x
-        val basePaperY = editorOrigin.y + obj.y
-        val effTopLeft = if (isSelected && liveTransform != null) {
-            SelectionAndArrowsMath.transformPoint(PagePoint(basePaperX, basePaperY), liveTransform)
-        } else {
-            PagePoint(basePaperX, basePaperY)
-        }
-        val effScale = if (isSelected && liveTransform != null) obj.scale * liveTransform.scale else obj.scale
-        val effRot = if (isSelected && liveTransform != null) {
-            obj.rotationDeg + Math.toDegrees(liveTransform.rotationRad)
-        } else obj.rotationDeg
-
-        val screenX = (camera.panX + effTopLeft.x.toFloat() * camera.zoom).roundToInt()
-        val screenY = (camera.panY + effTopLeft.y.toFloat() * camera.zoom).roundToInt()
-        val widthDp = with(density) { (obj.width.toFloat() * camera.zoom).coerceAtLeast(36f).toDp() }
-
-        val objModifier = Modifier
-            .offset { IntOffset(screenX, screenY) }
-            .width(widthDp)
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = effScale.toFloat()
-                scaleY = effScale.toFloat()
-                rotationZ = effRot.toFloat()
-            }
-            .onSizeChanged { sz ->
-                if (sz.height > 0 && camera.zoom > 0.05f) {
-                    val pageH = sz.height / camera.zoom.toDouble()
-                    if (kotlin.math.abs(pageH - obj.height) > 3.0) {
-                        onReportObjectSize(obj.id, pageH)
-                    }
+    // 1. Render interleaved PageObjects AND foreground/sandwiched Ink & Arrow layers in exact z-order!
+    // Non-selected objects do NOT swallow touch/stylus events here so S-Pen can write right over
+    // images/text/tables, finger drags pan smoothly, and single/double finger taps route cleanly
+    // through AuraInkSurfaceView -> WorkspaceViewModel.onPageFingerTap.
+    for (entry in interleavedLayers) {
+        when (entry) {
+            is InterleavedLayer.InkArrowBatch -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    interleavedRenderer.drawInterleavedInkAndArrows(
+                        canvas = drawContext.canvas.nativeCanvas,
+                        camera = camera,
+                        pageLayout = pageLayout,
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
+                        isDark = isDark,
+                        isTablet = isTablet,
+                        pageColor = pageColor,
+                        strokes = entry.strokes,
+                        arrows = entry.arrows,
+                        arrowTargets = arrowTargets,
+                        selectedStrokeIds = selectedStrokeIds,
+                        selectedArrowId = selectedArrowId,
+                        selectionTransform = selectionTransform
+                    )
                 }
             }
-            .then(
-                if (interactiveObjects && !isEditing) {
-                    Modifier.pointerInput(obj.id, activeTool) {
-                        detectTapGestures(
-                            onTap = {
-                                if (obj is TextBoxObject && activeTool == PenTool.TEXT) {
-                                    onStartEditingTextBox(obj.id)
-                                } else {
-                                    onSelectObject(obj.id)
-                                }
-                            },
-                            onDoubleTap = {
-                                if (obj is TextBoxObject) {
-                                    onStartEditingTextBox(obj.id)
-                                }
-                            }
-                        )
-                    }
-                } else Modifier
-            )
+            is InterleavedLayer.ObjectLayer -> {
+                val obj = entry.obj
+                val isSelected = obj.id in selectedObjectIds
+                val isEditing = obj.id == editingTextBoxId
+                val basePaperX = editorOrigin.x + obj.x
+                val basePaperY = editorOrigin.y + obj.y
+                val effTopLeft = if (isSelected && liveTransform != null) {
+                    SelectionAndArrowsMath.transformPoint(PagePoint(basePaperX, basePaperY), liveTransform)
+                } else {
+                    PagePoint(basePaperX, basePaperY)
+                }
+                val effScale = if (isSelected && liveTransform != null) obj.scale * liveTransform.scale else obj.scale
+                val effRot = if (isSelected && liveTransform != null) {
+                    obj.rotationDeg + Math.toDegrees(liveTransform.rotationRad)
+                } else obj.rotationDeg
 
-        when (obj) {
-            is TextBoxObject -> {
-                TextBoxItemView(
-                    box = obj,
-                    zoom = camera.zoom,
-                    isTablet = isTablet,
-                    textColor = textInkColor,
-                    isSelected = isSelected,
-                    isEditing = isEditing,
-                    controller = richTextController,
-                    onHtmlChange = { html -> onUpdateTextBoxHtml(obj.id, html) },
-                    modifier = objModifier
-                )
-            }
-            is PictureObject -> {
-                PictureItemView(
-                    picture = obj,
-                    zoom = camera.zoom,
-                    isSelected = isSelected,
-                    imageStore = imageStore,
-                    onAspectHeightKnown = { pageH -> onReportObjectSize(obj.id, pageH) },
-                    modifier = objModifier
-                )
-            }
-            is NoteTableObject -> {
-                val tableBaseMod = Modifier
+                val screenX = (camera.panX + effTopLeft.x.toFloat() * camera.zoom).roundToInt()
+                val screenY = (camera.panY + effTopLeft.y.toFloat() * camera.zoom).roundToInt()
+                val widthDp = with(density) { (obj.width.toFloat() * camera.zoom).coerceAtLeast(36f).toDp() }
+
+                val objModifier = Modifier
                     .offset { IntOffset(screenX, screenY) }
+                    .width(widthDp)
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = effScale.toFloat()
                         scaleY = effScale.toFloat()
                         rotationZ = effRot.toFloat()
                     }
-                NoteTableView(
-                    table = obj,
-                    zoom = camera.zoom,
-                    isDark = isDark,
-                    isSelected = isSelected || activeTableSelection?.tableId == obj.id,
-                    activeSelection = activeTableSelection,
-                    interactive = interactiveObjects,
-                    onSelectCell = { r, c, _ -> onSelectTableCell(obj.id, r, c) },
-                    onCommitCellInput = { r, c, v -> onCommitTableCellInput(obj.id, r, c, v) },
-                    modifier = tableBaseMod
-                )
+                    .onSizeChanged { sz ->
+                        if (sz.height > 0 && camera.zoom > 0.05f) {
+                            val pageH = sz.height / camera.zoom.toDouble()
+                            if (kotlin.math.abs(pageH - obj.height) > 2.0) {
+                                onReportObjectSize(obj.id, pageH)
+                            }
+                        }
+                    }
+
+                when (obj) {
+                    is TextBoxObject -> {
+                        TextBoxItemView(
+                            box = obj,
+                            zoom = camera.zoom,
+                            isTablet = isTablet,
+                            textColor = textInkColor,
+                            isSelected = isSelected,
+                            isEditing = isEditing,
+                            controller = richTextController,
+                            onHtmlChange = { html -> onUpdateTextBoxHtml(obj.id, html) },
+                            modifier = objModifier
+                        )
+                    }
+                    is PictureObject -> {
+                        PictureItemView(
+                            picture = obj,
+                            zoom = camera.zoom,
+                            isSelected = isSelected,
+                            imageStore = imageStore,
+                            onAspectHeightKnown = { pageH -> onReportObjectSize(obj.id, pageH) },
+                            modifier = objModifier
+                        )
+                    }
+                    is NoteTableObject -> {
+                        val isTableEditing = activeTableSelection?.tableId == obj.id
+                        val tableBaseMod = Modifier
+                            .offset { IntOffset(screenX, screenY) }
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = effScale.toFloat()
+                                scaleY = effScale.toFloat()
+                                rotationZ = effRot.toFloat()
+                            }
+                        NoteTableView(
+                            table = obj,
+                            zoom = camera.zoom,
+                            isDark = isDark,
+                            isSelected = isSelected || isTableEditing,
+                            activeSelection = activeTableSelection,
+                            interactive = isTableEditing,
+                            onSelectCell = { r, c, _ -> onSelectTableCell(obj.id, r, c) },
+                            onCommitCellInput = { r, c, v -> onCommitTableCellInput(obj.id, r, c, v) },
+                            modifier = tableBaseMod
+                        )
+                    }
+                    is RawPositionedHtmlObject -> {
+                        TablePlaceholderView(
+                            obj = obj,
+                            isSelected = isSelected,
+                            modifier = objModifier
+                        )
+                    }
+                    else -> Unit
+                }
             }
-            is RawPositionedHtmlObject -> {
-                TablePlaceholderView(
-                    obj = obj,
-                    isSelected = isSelected,
-                    modifier = objModifier
-                )
-            }
-            else -> Unit
         }
     }
 
+    // 1b. Non-touchable 120Hz live wet ink / marquee / draft arrow overlay ABOVE all page objects
+    if (liveInkHost != null) {
+        DisposableEffect(liveInkHost) {
+            onDispose {
+                liveInkHost.liveOverlayView = null
+            }
+        }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                AuraLiveInkOverlayView(ctx).also { overlay ->
+                    liveInkHost.liveOverlayView = overlay
+                }
+            },
+            update = { overlay ->
+                if (liveInkHost.liveOverlayView !== overlay) {
+                    liveInkHost.liveOverlayView = overlay
+                }
+            }
+        )
+    }
+
     // 2. Compute unified selection bounds (in paper coordinates) for selected strokes + selected objects
-    val selectionBounds: PageBounds? = remember(selectedStrokeIds, selectedObjectIds, strokes, objects, editorOrigin) {
+    val selectionBounds: PageBounds? = remember(selectedStrokeIds, selectedObjectIds, strokes, effectiveObjects, editorOrigin) {
         var acc: PageBounds? = null
         if (selectedStrokeIds.isNotEmpty()) {
             val sb = SelectionAndArrowsMath.getStrokesBounds(strokes.filter { it.id in selectedStrokeIds })
             if (sb != null) acc = sb
         }
-        for (obj in objects) {
+        for (obj in effectiveObjects) {
             if (obj.id !in selectedObjectIds) continue
             val ob = PageBounds(editorOrigin.x + obj.x, editorOrigin.y + obj.y, obj.width * obj.scale, obj.height * obj.scale)
             acc = if (acc == null) ob else SelectionAndArrowsMath.unionBounds(acc, ob)
@@ -373,23 +491,40 @@ fun BoxScope.PageObjectsOverlay(
         acc
     }
 
-    val neighborBounds: List<PageBounds> = remember(selectedObjectIds, objects, editorOrigin) {
-        objects.filter { it.id !in selectedObjectIds }.map {
+    val neighborBounds: List<PageBounds> = remember(selectedObjectIds, effectiveObjects, editorOrigin) {
+        effectiveObjects.filter { it.id !in selectedObjectIds }.map {
             PageBounds(editorOrigin.x + it.x, editorOrigin.y + it.y, it.width * it.scale, it.height * it.scale)
         }
     }
 
-    // 3. Violet dashed Selection Frame + Move / Resize / Rotate / Reflow Handles (when not actively typing or editing a table cell)
+    val singleSelectedObj = remember(selectedObjectIds, selectedStrokeIds, selectedArrowId, effectiveObjects) {
+        if (selectedStrokeIds.isEmpty() && selectedArrowId == null) {
+            effectiveObjects.singleOrNull { it.id in selectedObjectIds }
+        } else null
+    }
+
+    // 3. Violet dashed Selection Frame + Move / Opposite-Corner Scale / Rotate / Text Wrap Handles
     if (selectionBounds != null && editingTextBoxId == null && activeTableSelection == null) {
         SelectionTransformChrome(
             bounds = selectionBounds,
             neighbors = neighborBounds,
             camera = camera,
             liveTransform = liveTransform,
-            singleSelectedTextBox = objects.singleOrNull { it.id in selectedObjectIds } as? TextBoxObject,
+            singleSelectedObject = singleSelectedObj,
             onPreviewTransform = onPreviewSelectionTransform,
             onCommitTransform = onCommitSelectionTransform,
-            onResizeTextBoxWidth = onResizeTextBoxWidth
+            onLiveTextBoxWidth = { id, w -> liveWidthOverride = if (w == null) null else id to w },
+            onCommitTextBoxWidth = { id, w ->
+                liveWidthOverride = null
+                onResizeTextBoxWidth(id, w)
+            },
+            onDoubleTapObject = { obj ->
+                when (obj) {
+                    is TextBoxObject -> onStartEditingTextBox(obj.id)
+                    is NoteTableObject -> onSelectTableCell(obj.id, 0, 0)
+                    else -> Unit
+                }
+            }
         )
     }
 
@@ -428,30 +563,36 @@ fun BoxScope.PageObjectsOverlay(
             } ?: (anchorPageY + 80.0)
 
         val minTopY = with(density) { 142.dp.toPx() }
-        val aboveY = camera.panY + anchorPageY.toFloat() * camera.zoom - with(density) { 92.dp.toPx() }
-        val belowY = camera.panY + anchorBottomPageY.toFloat() * camera.zoom + with(density) { 20.dp.toPx() }
-        val barScreenX = (camera.panX + anchorPageX.toFloat() * camera.zoom - with(density) { 160.dp.toPx() })
-            .roundToInt()
-            .coerceAtLeast(with(density) { 16.dp.toPx() }.roundToInt())
+        val aboveY = camera.panY + anchorPageY.toFloat() * camera.zoom - with(density) { 96.dp.toPx() }
+        val belowY = camera.panY + anchorBottomPageY.toFloat() * camera.zoom + with(density) { 24.dp.toPx() }
+        val estBarW = with(density) { 320.dp.toPx() }
+        val padEdge = with(density) { 16.dp.toPx() }
+        val rawBarX = camera.panX + anchorPageX.toFloat() * camera.zoom - estBarW * 0.5f
+        val barScreenX = rawBarX.coerceIn(padEdge, max(padEdge, viewportWidthPx - estBarW - padEdge)).roundToInt()
         val barScreenY = (if (aboveY >= minTopY) aboveY else belowY).roundToInt()
 
-        val singleObj = objects.singleOrNull { it.id in selectedObjectIds }
         val selectedStrokesList = remember(selectedStrokeIds, strokes) {
             strokes.filter { it.id in selectedStrokeIds }
         }
         val isGrouped = selectedStrokesList.size >= 2 &&
             selectedStrokesList.map { it.groupId }.distinct().size == 1 &&
             selectedStrokesList.first().groupId != null
+        val selectedCount = selectedObjectIds.size +
+            (if (selectedStrokesList.isNotEmpty()) 1 else 0) +
+            (if (selectedArrow != null) 1 else 0)
 
         ObjectActionBar(
             modifier = Modifier.offset { IntOffset(barScreenX, barScreenY) },
-            singleTextBox = singleObj as? TextBoxObject,
-            singlePicture = singleObj as? PictureObject,
+            singleTextBox = singleSelectedObj as? TextBoxObject,
+            singlePicture = singleSelectedObj as? PictureObject,
+            singleTable = singleSelectedObj as? NoteTableObject,
             selectedArrow = selectedArrow,
+            selectedCount = selectedCount,
             hasSelectedStrokes = selectedStrokesList.isNotEmpty(),
             canGroupStrokes = selectedStrokesList.size >= 2,
             isGrouped = isGrouped,
             onEditTextBox = { id -> onStartEditingTextBox(id) },
+            onEditTable = { id -> onSelectTableCell(id, 0, 0) },
             onRotatePicture90 = onRotatePicture90,
             onToggleGroupStrokes = onToggleGroupStrokes,
             onRecolorInk = onRecolorSelectedInk,
@@ -461,14 +602,30 @@ fun BoxScope.PageObjectsOverlay(
         )
     }
 
-    // 6. Done editing floating button when EditText is active
+    // 6. Active Text Box Editing Chrome: Done pill + Right-edge Text Wrap Handle + Bottom-Right Scale Knob
+    // (Matches Web App `controlledTextBox` so text wrap and scaling work even while typing!)
     if (editingTextBoxId != null) {
-        val editingBox = objects.firstOrNull { it.id == editingTextBoxId } as? TextBoxObject
+        val editingBox = effectiveObjects.firstOrNull { it.id == editingTextBoxId } as? TextBoxObject
         if (editingBox != null) {
-            val doneX = (camera.panX + (editingBox.x + editingBox.width).toFloat() * camera.zoom - with(density) { 74.dp.toPx() })
+            val editBounds = PageBounds(
+                editorOrigin.x + editingBox.x,
+                editorOrigin.y + editingBox.y,
+                editingBox.width * editingBox.scale,
+                editingBox.height * editingBox.scale
+            )
+            val effTL = if (liveTransform != null) {
+                SelectionAndArrowsMath.transformPoint(PagePoint(editBounds.x, editBounds.y), liveTransform)
+            } else PagePoint(editBounds.x, editBounds.y)
+            val effScale = liveTransform?.scale ?: 1.0
+            val boxLeft = camera.panX + effTL.x.toFloat() * camera.zoom
+            val boxTop = camera.panY + effTL.y.toFloat() * camera.zoom
+            val boxW = (editBounds.width * effScale).toFloat() * camera.zoom
+            val boxH = (editBounds.height * effScale).toFloat() * camera.zoom
+
+            val doneX = (boxLeft + boxW - with(density) { 78.dp.toPx() })
                 .roundToInt()
-                .coerceAtLeast(24)
-            val doneY = (camera.panY + editingBox.y.toFloat() * camera.zoom - with(density) { 46.dp.toPx() })
+                .coerceIn(24, (viewportWidthPx - with(density) { 96.dp.toPx() }).roundToInt().coerceAtLeast(24))
+            val doneY = (boxTop - with(density) { 46.dp.toPx() })
                 .roundToInt()
                 .coerceAtLeast(with(density) { 126.dp.toPx() }.roundToInt())
             LiquidGlassSurface(
@@ -488,13 +645,36 @@ fun BoxScope.PageObjectsOverlay(
                     Text("Done", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = palette.uiAccent)
                 }
             }
+
+            TextWrapWidthHandle(
+                box = editingBox,
+                screenX = boxLeft + boxW,
+                screenY = boxTop + boxH * 0.5f,
+                camera = camera,
+                onLiveWidth = { w -> liveWidthOverride = if (w == null) null else editingBox.id to w },
+                onCommitWidth = { w ->
+                    liveWidthOverride = null
+                    onResizeTextBoxWidth(editingBox.id, w)
+                }
+            )
+
+            CornerScaleHandle(
+                cornerIndex = 3, // SE
+                screenX = boxLeft + boxW,
+                screenY = boxTop + boxH,
+                bounds = editBounds,
+                camera = camera,
+                useScaleIcon = true,
+                onPreviewTransform = onPreviewSelectionTransform,
+                onCommitTransform = onCommitSelectionTransform
+            )
         }
     }
 
     // 7. Contextual Table Tools Ribbon & Formula Bar (`fx`) when a table cell is active
-    val activeTable = remember(activeTableSelection, objects) {
+    val activeTable = remember(activeTableSelection, effectiveObjects) {
         activeTableSelection?.let { sel ->
-            objects.firstOrNull { it.id == sel.tableId } as? NoteTableObject
+            effectiveObjects.firstOrNull { it.id == sel.tableId } as? NoteTableObject
         }
     }
     if (activeTable != null && activeTableSelection != null) {
@@ -516,6 +696,7 @@ fun BoxScope.PageObjectsOverlay(
             onMoveCells = onMoveTableCells,
             onPasteTsv = onPasteTsvTable,
             onDeleteTable = onDeleteActiveTable,
+            onDoneTableEdit = onDoneTableEdit,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusTop + 68.dp, start = 16.dp, end = 16.dp)
@@ -645,7 +826,9 @@ private fun TextBoxItemView(
                 color = if (annotated.text.isBlank()) palette.uiMuted.copy(alpha = 0.65f) else textColor,
                 fontSize = with(density) { (baseFontPx * zoom).coerceAtLeast(6f).toSp() },
                 lineHeight = with(density) { (lineHeightPx * zoom).coerceAtLeast(9f).toSp() },
-                textAlign = align
+                textAlign = align,
+                softWrap = true,
+                overflow = TextOverflow.Visible
             )
         }
     }
@@ -742,71 +925,111 @@ private fun SelectionTransformChrome(
     neighbors: List<PageBounds>,
     camera: PageCamera,
     liveTransform: InkTransform?,
-    singleSelectedTextBox: TextBoxObject?,
+    singleSelectedObject: PageObject?,
     onPreviewTransform: (InkTransform?) -> Unit,
     onCommitTransform: (InkTransform) -> Unit,
-    onResizeTextBoxWidth: (id: String, newWidth: Double) -> Unit
+    onLiveTextBoxWidth: (id: String, width: Double?) -> Unit,
+    onCommitTextBoxWidth: (id: String, width: Double) -> Unit,
+    onDoubleTapObject: (PageObject) -> Unit
 ) {
     val density = LocalDensity.current
-    val dx = liveTransform?.dx ?: 0.0
-    val dy = liveTransform?.dy ?: 0.0
     val scale = liveTransform?.scale ?: 1.0
     val rotRad = liveTransform?.rotationRad ?: 0.0
 
+    val effTopLeft = if (liveTransform != null) {
+        SelectionAndArrowsMath.transformPoint(PagePoint(bounds.x, bounds.y), liveTransform)
+    } else {
+        PagePoint(bounds.x, bounds.y)
+    }
     val dispW = bounds.width * scale
     val dispH = bounds.height * scale
-    val dispLeft = bounds.centerX + dx - dispW * 0.5
-    val dispTop = bounds.centerY + dy - dispH * 0.5
 
-    val screenLeft = camera.panX + dispLeft.toFloat() * camera.zoom
-    val screenTop = camera.panY + dispTop.toFloat() * camera.zoom
+    val screenLeft = camera.panX + effTopLeft.x.toFloat() * camera.zoom
+    val screenTop = camera.panY + effTopLeft.y.toFloat() * camera.zoom
     val screenW = (dispW.toFloat() * camera.zoom).coerceAtLeast(24f)
     val screenH = (dispH.toFloat() * camera.zoom).coerceAtLeast(24f)
 
-    var accumDx by remember(bounds) { mutableFloatStateOf(0f) }
-    var accumDy by remember(bounds) { mutableFloatStateOf(0f) }
+    // Track time of initial selection so a quick 2nd tap right after selecting triggers double-tap edit
+    val selectedAtMs = remember(singleSelectedObject?.id) { SystemClock.uptimeMillis() }
+    var lastBodyTapMs by remember(singleSelectedObject?.id) { mutableLongStateOf(selectedAtMs) }
 
-    // Draggable body box for moving selection with edge snapping
+    val latestBounds = rememberUpdatedState(bounds)
+    val latestCamera = rememberUpdatedState(camera)
+    val latestNeighbors = rememberUpdatedState(neighbors)
+    val latestSingleObj = rememberUpdatedState(singleSelectedObject)
+    val latestPreview = rememberUpdatedState(onPreviewTransform)
+    val latestCommit = rememberUpdatedState(onCommitTransform)
+    val latestDoubleTap = rememberUpdatedState(onDoubleTapObject)
+
+    var bodyCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    // Draggable body box for moving selection (root-space tracking = zero jitter!) + double-tap to edit
     Box(
         modifier = Modifier
             .offset { IntOffset(screenLeft.roundToInt(), screenTop.roundToInt()) }
             .width(with(density) { screenW.toDp() })
             .height(with(density) { screenH.toDp() })
-            .pointerInput(bounds, camera, neighbors) {
-                detectDragGestures(
-                    onDragStart = {
-                        accumDx = 0f
-                        accumDy = 0f
-                    },
-                    onDragEnd = {
-                        val rawDelta = PagePoint((accumDx / camera.zoom).toDouble(), (accumDy / camera.zoom).toDouble())
-                        val snapped = SelectionAndArrowsMath.snapObjectMove(bounds, rawDelta, neighbors)
-                        onCommitTransform(
-                            InkTransform(
-                                dx = snapped.x,
-                                dy = snapped.y,
-                                centerX = bounds.centerX,
-                                centerY = bounds.centerY
+            .onGloballyPositioned { bodyCoords = it }
+            .pointerInput(singleSelectedObject?.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startRoot = bodyCoords?.localToRoot(down.position) ?: return@awaitEachGesture
+                    val startBounds = latestBounds.value
+                    var dragged = false
+                    var lastSnapped = PagePoint(0.0, 0.0)
+                    val touchSlop = 12f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        val curRoot = bodyCoords?.localToRoot(change.position) ?: continue
+                        val dxScreen = curRoot.x - startRoot.x
+                        val dyScreen = curRoot.y - startRoot.y
+                        if (!dragged && hypot(dxScreen, dyScreen) >= touchSlop) {
+                            dragged = true
+                        }
+                        if (dragged) {
+                            change.consume()
+                            val zoom = latestCamera.value.zoom.coerceAtLeast(0.1f)
+                            val rawDelta = PagePoint((dxScreen / zoom).toDouble(), (dyScreen / zoom).toDouble())
+                            lastSnapped = SelectionAndArrowsMath.snapObjectMove(
+                                startBounds,
+                                rawDelta,
+                                latestNeighbors.value
                             )
-                        )
-                    },
-                    onDragCancel = { onPreviewTransform(null) },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        accumDx += dragAmount.x
-                        accumDy += dragAmount.y
-                        val rawDelta = PagePoint((accumDx / camera.zoom).toDouble(), (accumDy / camera.zoom).toDouble())
-                        val snapped = SelectionAndArrowsMath.snapObjectMove(bounds, rawDelta, neighbors)
-                        onPreviewTransform(
-                            InkTransform(
-                                dx = snapped.x,
-                                dy = snapped.y,
-                                centerX = bounds.centerX,
-                                centerY = bounds.centerY
+                            latestPreview.value(
+                                InkTransform(
+                                    dx = lastSnapped.x,
+                                    dy = lastSnapped.y,
+                                    centerX = startBounds.centerX,
+                                    centerY = startBounds.centerY
+                                )
                             )
-                        )
+                        }
                     }
-                )
+                    if (dragged) {
+                        latestCommit.value(
+                            InkTransform(
+                                dx = lastSnapped.x,
+                                dy = lastSnapped.y,
+                                centerX = startBounds.centerX,
+                                centerY = startBounds.centerY
+                            )
+                        )
+                    } else {
+                        val now = SystemClock.uptimeMillis()
+                        val obj = latestSingleObj.value
+                        if (obj != null && (now - lastBodyTapMs) <= 450L) {
+                            lastBodyTapMs = 0L
+                            latestDoubleTap.value(obj)
+                        } else {
+                            lastBodyTapMs = now
+                        }
+                    }
+                }
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -822,12 +1045,10 @@ private fun SelectionTransformChrome(
         }
     }
 
-    val handleSize = 26.dp
-    val handleHalfPx = with(density) { (handleSize / 2).toPx() }
     val centerScreenX = screenLeft + screenW * 0.5f
     val centerScreenY = screenTop + screenH * 0.5f
 
-    // 4 Corner uniform scale handles
+    // 4 Opposite-Corner Anchored Uniform Scale Handles (48dp touch hit box)
     val corners = listOf(
         Pair(screenLeft, screenTop),
         Pair(screenLeft + screenW, screenTop),
@@ -835,138 +1056,94 @@ private fun SelectionTransformChrome(
         Pair(screenLeft + screenW, screenTop + screenH)
     )
     corners.forEachIndexed { idx, (cx, cy) ->
-        var dragScale by remember(bounds, idx) { mutableFloatStateOf(1f) }
-        var startDist by remember(bounds, idx) { mutableFloatStateOf(1f) }
-        var curCornerX by remember(bounds, idx) { mutableFloatStateOf(cx) }
-        var curCornerY by remember(bounds, idx) { mutableFloatStateOf(cy) }
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset((cx - handleHalfPx).roundToInt(), (cy - handleHalfPx).roundToInt()) }
-                .size(handleSize)
-                .clip(CircleShape)
-                .background(Color.White)
-                .border(2.dp, Color(0xFF7C3AED), CircleShape)
-                .semantics { contentDescription = "Resize selection corner ${idx + 1}" }
-                .pointerInput(bounds, camera) {
-                    detectDragGestures(
-                        onDragStart = {
-                            curCornerX = cx
-                            curCornerY = cy
-                            startDist = max(12f, hypot(cx - centerScreenX, cy - centerScreenY))
-                            dragScale = 1f
-                        },
-                        onDragEnd = {
-                            onCommitTransform(
-                                InkTransform(
-                                    scale = dragScale.toDouble().coerceIn(0.25, 6.0),
-                                    centerX = bounds.centerX,
-                                    centerY = bounds.centerY
-                                )
-                            )
-                        },
-                        onDragCancel = { onPreviewTransform(null) },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            curCornerX += amount.x
-                            curCornerY += amount.y
-                            val curDist = max(8f, hypot(curCornerX - centerScreenX, curCornerY - centerScreenY))
-                            dragScale = (curDist / startDist).coerceIn(0.25f, 6f)
-                            onPreviewTransform(
-                                InkTransform(
-                                    scale = dragScale.toDouble(),
-                                    centerX = bounds.centerX,
-                                    centerY = bounds.centerY
-                                )
-                            )
-                        }
-                    )
-                }
+        CornerScaleHandle(
+            cornerIndex = idx,
+            screenX = cx,
+            screenY = cy,
+            bounds = bounds,
+            camera = camera,
+            useScaleIcon = false,
+            onPreviewTransform = onPreviewTransform,
+            onCommitTransform = onCommitTransform
         )
     }
 
-    // Top Rotate Handle
-    val rotHandleY = screenTop - with(density) { 28.dp.toPx() }
-    var curRotX by remember(bounds) { mutableFloatStateOf(centerScreenX) }
-    var curRotY by remember(bounds) { mutableFloatStateOf(rotHandleY) }
-    var startAngle by remember(bounds) { mutableFloatStateOf(0f) }
-    var activeRotRad by remember(bounds) { mutableFloatStateOf(0f) }
+    // Top Rotate Handle (48dp touch hit box + root-space angle tracking)
+    val rotHitSize = 48.dp
+    val rotHitHalfPx = with(density) { (rotHitSize / 2).toPx() }
+    val rotHandleY = screenTop - with(density) { 32.dp.toPx() }
+    var rotCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     Box(
         modifier = Modifier
-            .offset { IntOffset((centerScreenX - handleHalfPx).roundToInt(), (rotHandleY - handleHalfPx).roundToInt()) }
-            .size(handleSize)
-            .clip(CircleShape)
-            .background(Color(0xFF7C3AED))
-            .border(2.dp, Color.White, CircleShape)
+            .offset { IntOffset((centerScreenX - rotHitHalfPx).roundToInt(), (rotHandleY - rotHitHalfPx).roundToInt()) }
+            .size(rotHitSize)
+            .onGloballyPositioned { rotCoords = it }
             .semantics { contentDescription = "Rotate selection" }
-            .pointerInput(bounds, camera) {
-                detectDragGestures(
-                    onDragStart = {
-                        curRotX = centerScreenX
-                        curRotY = rotHandleY
-                        startAngle = atan2(curRotY - centerScreenY, curRotX - centerScreenX)
-                        activeRotRad = 0f
-                    },
-                    onDragEnd = {
-                        onCommitTransform(
-                            InkTransform(
-                                rotationRad = activeRotRad.toDouble(),
-                                centerX = bounds.centerX,
-                                centerY = bounds.centerY
-                            )
-                        )
-                    },
-                    onDragCancel = { onPreviewTransform(null) },
-                    onDrag = { change, amount ->
+            .pointerInput(bounds.x, bounds.y, bounds.width, bounds.height) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val startRoot = rotCoords?.localToRoot(down.position) ?: return@awaitEachGesture
+                    val startBounds = latestBounds.value
+                    val cam = latestCamera.value
+                    // Compute selection center in root coordinates using the handle's known screen offset
+                    val centerRootX = startRoot.x + (centerScreenX - (centerScreenX - rotHitHalfPx + down.position.x))
+                    val centerRootY = startRoot.y + (centerScreenY - (rotHandleY - rotHitHalfPx + down.position.y))
+                    val startAngle = atan2(startRoot.y - centerRootY, startRoot.x - centerRootX)
+                    var activeRot = 0.0
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
                         change.consume()
-                        curRotX += amount.x
-                        curRotY += amount.y
-                        val angle = atan2(curRotY - centerScreenY, curRotX - centerScreenX)
-                        activeRotRad = angle - startAngle
-                        onPreviewTransform(
+                        val curRoot = rotCoords?.localToRoot(change.position) ?: continue
+                        val curAngle = atan2(curRoot.y - centerRootY, curRoot.x - centerRootX)
+                        activeRot = (curAngle - startAngle).toDouble()
+                        latestPreview.value(
                             InkTransform(
-                                rotationRad = activeRotRad.toDouble(),
-                                centerX = bounds.centerX,
-                                centerY = bounds.centerY
+                                rotationRad = activeRot,
+                                centerX = startBounds.centerX,
+                                centerY = startBounds.centerY
                             )
                         )
                     }
-                )
+                    latestCommit.value(
+                        InkTransform(
+                            rotationRad = activeRot,
+                            centerX = startBounds.centerX,
+                            centerY = startBounds.centerY
+                        )
+                    )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-    }
-
-    // Right-edge width reflow handle for single selected TextBox
-    if (singleSelectedTextBox != null) {
-        var reflowW by remember(singleSelectedTextBox.id, singleSelectedTextBox.width) {
-            mutableFloatStateOf(singleSelectedTextBox.width.toFloat())
-        }
         Box(
             modifier = Modifier
-                .offset {
-                    IntOffset(
-                        (screenLeft + screenW - with(density) { 8.dp.toPx() }).roundToInt(),
-                        (centerScreenY - with(density) { 18.dp.toPx() }).roundToInt()
-                    )
-                }
-                .width(16.dp)
-                .height(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White)
-                .border(2.dp, Color(0xFF7C3AED), RoundedCornerShape(8.dp))
-                .semantics { contentDescription = "Reflow text box width" }
-                .pointerInput(singleSelectedTextBox.id, camera.zoom) {
-                    detectDragGestures(
-                        onDrag = { change, amount ->
-                            change.consume()
-                            reflowW = (reflowW + amount.x / camera.zoom).coerceIn(80f, 1600f)
-                            onResizeTextBoxWidth(singleSelectedTextBox.id, reflowW.toDouble())
-                        }
-                    )
-                }
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF7C3AED))
+                .border(2.dp, Color.White, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+        }
+    }
+
+    // Right-edge Text Wrap (width reflow) handle for single selected TextBox
+    val singleTextBox = singleSelectedObject as? TextBoxObject
+    if (singleTextBox != null) {
+        TextWrapWidthHandle(
+            box = singleTextBox,
+            screenX = screenLeft + screenW,
+            screenY = centerScreenY,
+            camera = camera,
+            onLiveWidth = { w -> onLiveTextBoxWidth(singleTextBox.id, w) },
+            onCommitWidth = { w -> onCommitTextBoxWidth(singleTextBox.id, w) }
         )
     }
 
@@ -974,13 +1151,203 @@ private fun SelectionTransformChrome(
         val deg = Math.toDegrees(rotRad).roundToInt()
         Box(
             modifier = Modifier
-                .offset { IntOffset((centerScreenX + 20f).roundToInt(), (rotHandleY - 12f).roundToInt()) }
+                .offset { IntOffset((centerScreenX + 24f).roundToInt(), (rotHandleY - 12f).roundToInt()) }
                 .clip(RoundedCornerShape(9999.dp))
                 .background(Color(0xFF7C3AED))
                 .padding(horizontal = 8.dp, vertical = 2.dp)
         ) {
             Text("${deg}°", color = Color.White, style = MaterialTheme.typography.labelSmall)
         }
+    }
+}
+
+/**
+ * Opposite-corner anchored scale handle matching Web App `InkCanvas.tsx` (`beginTransform('resize', corner)`).
+ * Uses root-space pointer tracking so moving the handle on screen never causes feedback jitter.
+ */
+@Composable
+private fun CornerScaleHandle(
+    cornerIndex: Int, // 0=NW, 1=NE, 2=SW, 3=SE
+    screenX: Float,
+    screenY: Float,
+    bounds: PageBounds,
+    camera: PageCamera,
+    useScaleIcon: Boolean,
+    onPreviewTransform: (InkTransform?) -> Unit,
+    onCommitTransform: (InkTransform) -> Unit
+) {
+    val density = LocalDensity.current
+    val hitSize = 48.dp
+    val hitHalfPx = with(density) { (hitSize / 2).toPx() }
+    val latestBounds = rememberUpdatedState(bounds)
+    val latestCamera = rememberUpdatedState(camera)
+    val latestPreview = rememberUpdatedState(onPreviewTransform)
+    val latestCommit = rememberUpdatedState(onCommitTransform)
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((screenX - hitHalfPx).roundToInt(), (screenY - hitHalfPx).roundToInt()) }
+            .size(hitSize)
+            .onGloballyPositioned { coords = it }
+            .semantics { contentDescription = "Resize selection corner ${cornerIndex + 1}" }
+            .pointerInput(cornerIndex) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val startRoot = coords?.localToRoot(down.position) ?: return@awaitEachGesture
+                    val b = latestBounds.value
+                    val startZoom = latestCamera.value.zoom.coerceAtLeast(0.1f)
+                    val anchorX = if (cornerIndex == 0 || cornerIndex == 2) b.right else b.x
+                    val anchorY = if (cornerIndex == 0 || cornerIndex == 1) b.bottom else b.y
+                    val startCornerX = if (cornerIndex == 0 || cornerIndex == 2) b.x else b.right
+                    val startCornerY = if (cornerIndex == 0 || cornerIndex == 1) b.y else b.bottom
+                    val axisX = startCornerX - anchorX
+                    val axisY = startCornerY - anchorY
+                    val axisLenSq = axisX * axisX + axisY * axisY
+                    var activeScale = 1.0
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        val curRoot = coords?.localToRoot(change.position) ?: continue
+                        val dxPage = (curRoot.x - startRoot.x) / startZoom.toDouble()
+                        val dyPage = (curRoot.y - startRoot.y) / startZoom.toDouble()
+                        val curCornerX = startCornerX + dxPage
+                        val curCornerY = startCornerY + dyPage
+                        val projected = (curCornerX - anchorX) * axisX + (curCornerY - anchorY) * axisY
+                        activeScale = if (axisLenSq < 1.0) {
+                            1.0
+                        } else {
+                            (projected / axisLenSq).coerceIn(0.25, 6.0)
+                        }
+                        latestPreview.value(
+                            InkTransform(
+                                scale = activeScale,
+                                centerX = anchorX,
+                                centerY = anchorY
+                            )
+                        )
+                    }
+                    latestCommit.value(
+                        InkTransform(
+                            scale = activeScale,
+                            centerX = anchorX,
+                            centerY = anchorY
+                        )
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (useScaleIcon) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF7C3AED))
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White)
+                    .border(2.dp, Color(0xFF7C3AED), RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(Color(0xB37C3AED))
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Right-edge violet pill handle (`TextWidthHandle` in Web App) that resizes a [TextBoxObject]'s
+ * width so its text rewraps cleanly without changing font scale. Accounts for box scale & rotation
+ * and uses root-space tracking for jitter-free 120Hz reflow.
+ */
+@Composable
+private fun TextWrapWidthHandle(
+    box: TextBoxObject,
+    screenX: Float,
+    screenY: Float,
+    camera: PageCamera,
+    onLiveWidth: (Double?) -> Unit,
+    onCommitWidth: (Double) -> Unit
+) {
+    val density = LocalDensity.current
+    val hitSize = 48.dp
+    val hitHalfPx = with(density) { (hitSize / 2).toPx() }
+    val latestBox = rememberUpdatedState(box)
+    val latestCamera = rememberUpdatedState(camera)
+    val latestLive = rememberUpdatedState(onLiveWidth)
+    val latestCommit = rememberUpdatedState(onCommitWidth)
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((screenX - hitHalfPx).roundToInt(), (screenY - hitHalfPx).roundToInt()) }
+            .size(hitSize)
+            .onGloballyPositioned { coords = it }
+            .semantics { contentDescription = "Resize text box width" }
+            .pointerInput(box.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val startRoot = coords?.localToRoot(down.position) ?: return@awaitEachGesture
+                    val startBox = latestBox.value
+                    val startW = startBox.width
+                    val scale = startBox.scale.coerceAtLeast(0.1)
+                    val zoom = latestCamera.value.zoom.coerceAtLeast(0.1f).toDouble()
+                    val rad = Math.toRadians(startBox.rotationDeg)
+                    val cosA = cos(rad)
+                    val sinA = sin(rad)
+                    var curW = startW
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        val curRoot = coords?.localToRoot(change.position) ?: continue
+                        val dxPage = (curRoot.x - startRoot.x) / zoom
+                        val dyPage = (curRoot.y - startRoot.y) / zoom
+                        // Project drag onto the text box's local horizontal axis
+                        val localDx = (dxPage * cosA + dyPage * sinA) / scale
+                        curW = (startW + localDx).coerceIn(64.0, 2400.0)
+                        latestLive.value(curW)
+                    }
+                    latestCommit.value(curW)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(10.dp)
+                .height(30.dp)
+                .clip(RoundedCornerShape(9999.dp))
+                .background(Color(0xFF7C3AED))
+                .border(2.dp, Color.White, RoundedCornerShape(9999.dp))
+        )
     }
 }
 
@@ -1105,11 +1472,14 @@ private fun ObjectActionBar(
     modifier: Modifier = Modifier,
     singleTextBox: TextBoxObject?,
     singlePicture: PictureObject?,
+    singleTable: NoteTableObject?,
     selectedArrow: NoteArrow?,
+    selectedCount: Int,
     hasSelectedStrokes: Boolean,
     canGroupStrokes: Boolean,
     isGrouped: Boolean,
     onEditTextBox: (String) -> Unit,
+    onEditTable: (String) -> Unit,
     onRotatePicture90: (String) -> Unit,
     onToggleGroupStrokes: () -> Unit,
     onRecolorInk: (String) -> Unit,
@@ -1118,6 +1488,15 @@ private fun ObjectActionBar(
     onDelete: () -> Unit
 ) {
     val palette = LocalAuraPalette.current
+    val typeLabel = when {
+        selectedCount > 1 -> "$selectedCount items"
+        singleTable != null -> "Table"
+        singleTextBox != null -> "Text"
+        singlePicture != null -> "Image"
+        selectedArrow != null -> "Arrow"
+        hasSelectedStrokes -> "Ink"
+        else -> "Object"
+    }
     LiquidGlassSurface(
         modifier = modifier,
         shape = RoundedCornerShape(9999.dp),
@@ -1127,12 +1506,22 @@ private fun ObjectActionBar(
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Text(
+                text = typeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.uiMuted,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
             if (singleTextBox != null) {
                 ActionBarPill("Edit", Icons.Rounded.Edit) { onEditTextBox(singleTextBox.id) }
+            }
+            if (singleTable != null) {
+                ActionBarPill("Edit table", Icons.Rounded.Edit) { onEditTable(singleTable.id) }
             }
             if (singlePicture != null) {
                 ActionBarPill("Rotate 90°", Icons.AutoMirrored.Rounded.RotateRight) { onRotatePicture90(singlePicture.id) }
